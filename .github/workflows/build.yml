@@ -44,7 +44,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ArizonaFork-Windows-x64
-          path: dist/
+          path: dist/Arizona Fork.exe
           if-no-files-found: error
           retention-days: 14
 
@@ -72,8 +72,7 @@ jobs:
           fi
           cd dist
           test -s "Arizona Fork.exe"
-          test -s launcher.json
           archive="ArizonaFork-$TAG-Windows-x64.zip"
-          zip -q "../$archive" ./*
+          zip -q "../$archive" "Arizona Fork.exe"
           cd ..
           gh release create "$TAG" "$archive" --target "$GITHUB_SHA" --title "Arizona Fork $TAG" --generate-notes

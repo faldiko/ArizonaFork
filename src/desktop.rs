@@ -189,13 +189,15 @@ impl App {
                 let mut next = self.cfg.clone();
                 if action == "pick" {
                     let Some(dir) = rfd::FileDialog::new()
-                        .set_title("Где создать отдельную папку Arizona Fork Games?")
+                        .set_title(
+                            "Выберите пустую папку или папку установленной игры Arizona Fork",
+                        )
                         .set_parent(win)
                         .pick_folder()
                     else {
                         return Ok(());
                     };
-                    Library::from_base(&dir, game)?;
+                    Library::at(&dir, game)?;
                     next.locations.insert(game, dir);
                 } else {
                     next.locations.remove(&game);
@@ -400,7 +402,7 @@ pub fn run() -> Result<()> {
         }
     }
     // Native deadline also works while WebView2 is minimized.
-    let interval = std::time::Duration::from_secs(3600);
+    let interval = std::time::Duration::from_secs(600);
     let mut next_catalog = std::time::Instant::now() + interval;
     events.run(move |event, _, flow| {
         let _keep_alive = (&lock, &context);

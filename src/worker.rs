@@ -154,7 +154,7 @@ pub fn run(
 
 pub fn fetch(home: &Path, net: &Net, key: &str, game: Game) -> Value {
     let name = if key == "mods" {
-        format!("mods-{}", game.project())
+        "github-mls".to_owned()
     } else {
         key.to_string()
     };
@@ -167,9 +167,6 @@ pub fn fetch(home: &Path, net: &Net, key: &str, game: Game) -> Value {
         Ok(v) => {
             let _ = net::cache(home, &name, &v);
             json!({"event":"data","key":key,"data":v,"game":game,"cached":false})
-        }
-        Err(e) if key == "mods" => {
-            json!({"event":"data","key":key,"data":null,"game":game,"cached":true,"error":format!("{e:#}")})
         }
         Err(e) => {
             json!({"event":"data","key":key,"data":net::cached(home,&name),"game":game,"cached":true,"error":format!("{e:#}")})

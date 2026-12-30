@@ -29,6 +29,8 @@ const PING: [[&str; 2]; 3] = [
         "https://server-api.azgames-cdn.ru",
     ],
 ];
+const CATALOG_URL: &str =
+    "https://raw.githubusercontent.com/faldiko/ArizonaFork/refs/heads/main/1.%20MLS/launcher.json";
 const API_LIMIT: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone)]
@@ -236,30 +238,29 @@ impl Net {
     }
 
     pub fn catalog(&self, _game: Game) -> Result<Value> {
-        let path = std::env::current_exe()?
-            .parent()
-            .context("Нет папки")?
-            .join("launcher.json");
-        let mut v: Value = if path.try_exists()? {
-            serde_json::from_slice(&paths::read_limited(&path, API_LIMIT)?)?
-        } else {
-            serde_json::from_str(include_str!("../1. MLS/launcher.json"))?
-        };
-        if let Some(url) = v["github"].as_str().filter(|s| !s.is_empty()) {
-            github(url)?;
-            let remote = self
-                .bytes(url, 10, API_LIMIT)
-                .and_then(|b| Ok(serde_json::from_slice::<Value>(&b)?));
-            match remote {
-                Ok(r) if r["mods"].is_array() && r["socials"].is_array() => v = r,
-                _ => v["fallback"] = true.into(),
-            }
+        let bytes = self
+            .bytes(CATALOG_URL, 10, API_LIMIT)
+            .context("Не удалось загрузить каталог с GitHub")?;
+        let mut v: Value =
+            serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
+                .context("Ошибка в launcher.json на GitHub")?;
+        for key in ["mods", "socials"] {
+            ensure!(
+                v[key]
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().all(Value::is_object)),
+                "Неверный раздел {key} в launcher.json"
+            );
+        }
+        if v["topOfMonth"].is_null() {
+            v["topOfMonth"] = json!([]);
         }
         ensure!(
-            v["mods"].is_array() && v["socials"].is_array(),
-            "Проверьте launcher.json"
+            v["topOfMonth"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().all(Value::is_object)),
+            "Неверный раздел topOfMonth"
         );
-        v["topOfMonth"] = json!([]);
         Ok(v)
     }
 

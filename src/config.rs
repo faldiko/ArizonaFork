@@ -24,13 +24,6 @@ impl Game {
             Self::Staging => "arizona_staging",
         }
     }
-    pub fn project(self) -> &'static str {
-        if self == Self::Staging {
-            "arizona"
-        } else {
-            self.id()
-        }
-    }
     pub fn is_arizona(self) -> bool {
         matches!(self, Self::Arizona | Self::Staging)
     }
@@ -169,6 +162,7 @@ impl Preferences {
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub prefs: Preferences,
+    #[serde(rename = "gameFolders")]
     pub locations: BTreeMap<Game, PathBuf>,
     pub installation_id: String,
     pub bounds: (u32, u32),
@@ -193,7 +187,7 @@ impl Settings {
         if path.try_exists()? {
             let mut raw: serde_json::Value =
                 serde_json::from_slice(&paths::read_limited(&path, 512 * 1024)?)?;
-            for key in ["profiles", "locations"] {
+            for key in ["profiles", "gameFolders"] {
                 let obj = if key == "profiles" {
                     &mut raw["prefs"][key]
                 } else {
@@ -209,6 +203,21 @@ impl Settings {
             if raw["prefs"]["limitMbps"].is_null() {
                 raw["prefs"]["limitMbps"] = 0.into();
                 raw["prefs"]["parallel"] = 12.into();
+            }
+            if raw.get("gameFolders").is_none() {
+                let mut folders = BTreeMap::new();
+                for game in Game::ALL {
+                    let base = raw["locations"][game.id()]
+                        .as_str()
+                        .map(Path::new)
+                        .unwrap_or(home);
+                    let old = base.join("Arizona Fork Games").join(game.id());
+                    let marker = old.join(".fork-library");
+                    if paths::guard(&marker).is_ok() && marker.is_file() {
+                        folders.insert(game, old);
+                    }
+                }
+                raw["gameFolders"] = serde_json::to_value(folders)?;
             }
             let mut cfg: Self = serde_json::from_value(raw)
                 .context("Не удалось прочитать settings.json. Файл сохранён без изменений.")?;
@@ -231,20 +240,36 @@ impl Settings {
         self.prefs.validate()?;
         paths::save_json(&home.join("settings.json"), self)
     }
-    pub fn library(&self, home: &Path, game: Game) -> Result<Library> {
-        let default_base = home;
-        let base = self
-            .locations
-            .get(&game)
-            .map(|p| p.as_path())
-            .unwrap_or(default_base);
-        Library::from_base(base, game)
+    pub fn library(&self, _home: &Path, game: Game) -> Result<Library> {
+        if let Some(dir) = self.locations.get(&game) {
+            return Library::at(dir, game);
+        }
+        let exe = std::env::current_exe()?;
+        Library::from_base(exe.parent().context("Нет папки лаунчера")?, game)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn custom_folder_survives_reload() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let mut cfg = Settings::default();
+        let folder = home.path().join("mygame");
+        cfg.locations.insert(Game::Arizona, folder.clone());
+        cfg.save(home.path())?;
+        let restored = Settings::load(home.path())?;
+        assert_eq!(restored.library(home.path(), Game::Arizona)?.client, folder);
+        assert_eq!(
+            restored.library(home.path(), Game::Staging)?.client,
+            std::env::current_exe()?
+                .parent()
+                .unwrap()
+                .join("arizona_staging")
+        );
+        Ok(())
+    }
     #[test]
     fn new_profile_is_independent() {
         let d = tempfile::tempdir().unwrap();

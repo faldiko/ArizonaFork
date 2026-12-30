@@ -228,13 +228,56 @@ pub struct Library {
     pub client: PathBuf,
     pub meta: PathBuf,
     pub archive: PathBuf,
+    expected: String,
 }
 
+pub fn internal(rel: &str) -> bool {
+    matches!(
+        rel.split('/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str(),
+        ".fork-library" | ".launcher" | "archive"
+    )
+}
+pub fn game_path(rel: &str) -> Result<()> {
+    relative(rel)?;
+    ensure!(!internal(rel), "Служебный путь лаунчера");
+    Ok(())
+}
 impl Library {
     pub fn from_base(base: &Path, game: Game) -> Result<Self> {
-        guard(base)?;
-        let root = base.join("Arizona Fork Games").join(game.id());
-        let client = root.join("client");
+        Self::at(&base.join(game.id()), game)
+    }
+    pub fn at(path: &Path, game: Game) -> Result<Self> {
+        guard(path)?;
+        ensure!(
+            path.file_name().is_some(),
+            "Выберите отдельную папку, а не корень диска"
+        );
+        for parent in path.ancestors().skip(1) {
+            let outer = parent.join(".fork-library");
+            guard(&outer)?;
+            ensure!(
+                !outer.try_exists()?,
+                "Нельзя устанавливать одну сборку внутрь другой"
+            );
+        }
+        let root = path.to_owned();
+        let marker = root.join(".fork-library");
+        guard(&marker)?;
+        let legacy = marker.try_exists()? && read_limited(&marker, 128)? == MARKER.as_bytes();
+        let client = if legacy {
+            root.join("client")
+        } else {
+            root.clone()
+        };
+        let expected = if legacy {
+            MARKER.to_owned()
+        } else {
+            format!("arizona-fork-v2-{}", game.id())
+        };
         let archive = root.join("archive");
         let meta = root.join(".launcher");
         for p in [&root, &client, &meta, &archive] {
@@ -245,6 +288,7 @@ impl Library {
             client,
             meta,
             archive,
+            expected,
         };
         lib.check_marker()?;
         Ok(lib)
@@ -256,7 +300,7 @@ impl Library {
         if self.root.try_exists()? {
             if marker.try_exists()? {
                 ensure!(
-                    read_limited(&marker, 128)? == MARKER.as_bytes(),
+                    read_limited(&marker, 128)? == self.expected.as_bytes(),
                     "Неверная метка каталога игры"
                 );
             } else if fs::read_dir(&self.root)?.next().is_some() {
@@ -271,7 +315,7 @@ impl Library {
         ensure_dir(&self.root)?;
         let marker = self.root.join(".fork-library");
         if !marker.try_exists()? {
-            write_atomic(&marker, MARKER.as_bytes())?;
+            write_atomic(&marker, self.expected.as_bytes())?;
         }
         ensure_dir(&self.client)?;
         ensure_dir(&self.meta)?;
@@ -279,7 +323,7 @@ impl Library {
     }
 
     pub fn file(&self, rel: &str) -> Result<PathBuf> {
-        relative(rel)?;
+        game_path(rel)?;
         let p = self.client.join(rel);
         guard(&p)?;
         Ok(p)
@@ -347,6 +391,22 @@ mod tests {
             assert!(relative(bad).is_err(), "{bad}");
         }
         assert!(relative("моё/SA-MP API/$fastman92.asi").is_ok());
+    }
+    #[test]
+    fn direct_paths_and_metadata() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let lib = Library::from_base(d.path(), Game::Arizona)?;
+        assert_eq!(lib.client, d.path().join("arizona"));
+        let custom = d.path().join("Мой клиент");
+        let l = Library::at(&custom, Game::Arizona)?;
+        l.prepare()?;
+        assert_eq!(l.file("gta_sa.exe")?, custom.join("gta_sa.exe"));
+        assert!(Library::at(&custom, Game::Staging).is_err());
+        assert!(Library::at(&custom.join("nested"), Game::Arizona).is_err());
+        for path in [".Launcher/state.json", "ARCHIVE/test", ".fork-library"] {
+            assert!(l.file(path).is_err());
+        }
+        Ok(())
     }
     #[test]
     fn only_manages_owned_folders() -> Result<()> {

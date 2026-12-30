@@ -163,7 +163,7 @@ function renderSettings(){
   ${game==='arizonav'?'<p>Клиент RAGE MP управляет настройками GTA V.</p>':`<label class="setting">Оперативная память<select id="memory">${[1024,2048,3072,4096].map(m=>`<option value="${m}" ${m===p.memory?'selected':''}>${m} МБ</option>`).join('')}</select></label>${gameParams}`}</article>
   </div><div class="stack"><article class="panel"><h3>Файлы игры</h3><div class="path">${esc(cfg.pathError||cfg.path)}</div>
   <div class="row">${button("pick","Изменить","folder")}${button("folder","Открыть","link","soft",status?.installed?'':'disabled')}${cfg.custom?button('defaultPath','По умолчанию'):''}</div>
-  <p class="small" style="margin-top:1em">${status?`Свободно ${bytes(status.free)}`:'Установка в отдельную папку Arizona Fork Games'}</p>
+  <p class="small" style="margin-top:1em">${status?`Свободно ${bytes(status.free)}`:'Игра устанавливается прямо в выбранную папку'}</p>
   <div class="row">${button("repair","Починить игру","shield")}${cfg.archive?button('archive','Архив','folder'):''}</div></article>
   <article class="panel"><h3>Лаунчер</h3>
   ${toggle('startup','Автозапуск с Windows','Открывать свёрнутым при входе в систему.',cfg.startup,'launcher')}
@@ -227,7 +227,7 @@ function modList(){
  $('modGrid').innerHTML=list.length?`<div class="mgrid">${list.map(m=>{
   const id=Number(m.id),old=installed.find(x=>x.id===id),top=mods?.topOfMonth?.some(x=>x.id===id);
   return `<article class="mod">${image(m.image)}<div class="info"><small>${top?'★ Топ месяца · ':''}${esc(m.author)} · v${esc(m.version)}</small><h3>${esc(m.title)}</h3><p>${esc(m.shortDescription)}</p><div class="row">${button('modInfo','Подробнее','','soft',`data-id="${id}"`)}${old?button('modRemove','Удалить','','soft warn',`data-id="${id}"`):''}${!old||String(m.version)!==old.version?button('modInstall',old?'Обновить':'Установить','','primary',`data-id="${id}"`):''}</div></div></article>`;
- }).join('')}</div>`:`<div class="empty">${mods?mods.mods.length?'Ничего не найдено':'Каталог пуст. Добавьте моды в launcher.json':'Загрузка каталога…'}</div>`;
+ }).join('')}</div>`:`<div class="empty">${mods?mods.mods.length?'Ничего не найдено':'В каталоге пока нет модов':'Загрузка каталога…'}</div>`;
 }
 function updateChoice(info){
  const text=info.bytes?('К загрузке '+bytes(info.bytes)+'. '):'';
@@ -239,7 +239,7 @@ function primary(){
  if(failure||!status){start('check');return}
  if(!status.installed){
   if(status.local){start('preview');return}
-  confirmBox(status.resumed?'Продолжить установку?':'Установка игры',`<p>${esc(names[game])} · Осталось скачать ${bytes(status.missingBytes)}${status.resumed?` · Скачано ${bytes(status.resumed)}`:""}</p><div class="path">${esc(cfg.path)}</div><p>Свободно ${bytes(status.free)}. Загрузка пойдёт с серверов проекта в отдельную папку.</p>`,status.resumed?'Продолжить установку':'Установить',()=>start('install'));return
+  confirmBox(status.resumed?'Продолжить установку?':'Установка игры',`<p>${esc(names[game])} · Осталось скачать ${bytes(status.missingBytes)}${status.resumed?` · Скачано ${bytes(status.resumed)}`:""}</p><div class="path">${esc(cfg.path)}</div><p>Свободно ${bytes(status.free)}. Файлы будут загружены прямо в указанную папку.</p>`,status.resumed?'Продолжить установку':'Установить',()=>start('install'));return
  }
 
  if(!p.userName){nickBox();return}
@@ -384,7 +384,7 @@ window.receive=m=>{
   }
  }else if(m.event==='data'){
   cached[m.key]=m.cached;
-  if(m.key==='mods'){if(m.game!==game)return;if(!m.data&&mods&&modsGame===game){toast(m.error);return}mods=m.data||{mods:[]};modsGame=game;renderHome();if(mods.fallback)toast('GitHub недоступен. Используется локальный launcher.json');if(page==='mods')modList();if(m.cached)toast(m.error);return}
+  if(m.key==='mods'){if(m.game!==game)return;if(!m.data&&mods&&modsGame===game){toast(m.error);return}mods=m.data||{mods:[]};modsGame=game;renderHome();if(page==='mods')modList();if(m.cached)toast(m.data?'GitHub недоступен. Показан последний сохранённый каталог.':m.error);return}
   if(m.data){
    if(m.key==='servers'){servers=m.data;selectDefault();if($('dialog').open&&$('serverlist'))serverList();renderHome();renderFooter()}
    if(m.key==='theme'){theme=m.data;themeArt()}

@@ -77,6 +77,9 @@ fn enumerate(dir: &Path, rel: &str, depth: u32, job: &Job, out: &mut Vec<String>
     for child in fs::read_dir(dir)? {
         job.check()?;
         let child = child?;
+        if rel.is_empty() && paths::internal(&child.file_name().to_string_lossy()) {
+            continue;
+        }
         let path = child.path();
         paths::guard(&path)?;
         let name = child
@@ -125,7 +128,7 @@ impl Engine<'_> {
                 continue;
             }
             if !fresh {
-                paths::relative(&e.local)?;
+                paths::game_path(&e.local)?;
                 let path = self.lib.client.join(&e.local);
                 if let Some(meta) = index_cache.lookup(&path)? {
                     ensure!(meta.is_file(), "Файл {} заменён папкой", e.local);
@@ -171,7 +174,7 @@ impl Engine<'_> {
                 if seen.contains(&key) {
                     continue;
                 }
-                paths::relative(p)?;
+                paths::game_path(p)?;
                 let Some(meta) = index_cache.lookup(&self.lib.client.join(p))? else {
                     continue;
                 };
