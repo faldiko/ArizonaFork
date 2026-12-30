@@ -124,7 +124,7 @@ pub fn start(
     server.validate()?;
     let game = engine.game;
     ensure!(
-        !windows::game_running(game)?,
+        !windows::game_running(&engine.lib.file(game.executable())?)?,
         "Игра уже запущена. Закройте её перед новым запуском."
     );
     let exe = installed_exe(engine.lib, game)?;

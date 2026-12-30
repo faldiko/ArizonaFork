@@ -23,6 +23,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_FLAG_OPEN_REPARSE_POINT, GetFileInformationByHandle,
 };
 
+pub const MAX_WORKERS: u8 = 24;
 const CHUNK: usize = 256 * 1024;
 
 #[derive(Clone, Debug)]
@@ -341,7 +342,7 @@ pub fn stage(
     let disk = AtomicUsize::new(0);
     let error = Mutex::new(None);
     std::thread::scope(|s| {
-        let network_workers = usize::from(workers.clamp(1, 24)).min(order.len());
+        let network_workers = usize::from(workers.clamp(1, MAX_WORKERS)).min(order.len());
         for i in 0..network_workers + usize::from(!cached.is_empty()) {
             let (order, cursor) = if i == network_workers {
                 (&cached, &disk)

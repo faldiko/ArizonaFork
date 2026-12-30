@@ -1,12 +1,19 @@
 //! Windows integration. The embedded web UI never supplies a shell command.
-use crate::{
-    config::Game,
-    paths::{self, wide},
-};
+use crate::paths::{self, wide};
 use anyhow::{Context, Result, ensure};
 use reqwest::Url;
 use std::{
-    env, ffi::OsStr, fs::File, io, mem::size_of, os::windows::fs::OpenOptionsExt, path::Path, ptr,
+    env,
+    ffi::OsStr,
+    fs::File,
+    io,
+    mem::size_of,
+    os::windows::{
+        fs::OpenOptionsExt,
+        io::{FromRawHandle, OwnedHandle},
+    },
+    path::Path,
+    ptr,
 };
 use windows_sys::{
     Win32::{
@@ -16,6 +23,42 @@ use windows_sys::{
     },
     core::w,
 };
+
+pub fn close_game(exe: &Path) -> Result<()> {
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM},
+        UI::WindowsAndMessaging::{
+            EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
+        },
+    };
+    let Some((pid, _process)) = game_process(exe)? else {
+        return Ok(());
+    };
+    struct CloseRequest {
+        pid: u32,
+        sent: bool,
+    }
+    unsafe extern "system" fn close_window(window: HWND, data: LPARAM) -> windows_sys::core::BOOL {
+        let request = unsafe { &mut *(data as *mut CloseRequest) };
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(window, &mut pid);
+            if pid == request.pid && IsWindowVisible(window) != 0 {
+                request.sent |= PostMessageW(window, WM_CLOSE, 0, 0) != 0;
+            }
+        }
+        1
+    }
+    let mut request = CloseRequest { pid, sent: false };
+    unsafe {
+        EnumWindows(
+            Some(close_window),
+            &mut request as *mut CloseRequest as LPARAM,
+        );
+    }
+    ensure!(request.sent, "Не удалось закрыть окно игры");
+    Ok(())
+}
 
 pub fn startup_option() -> Result<auto_launch::AutoLaunch> {
     let path = env::current_exe()?;
@@ -28,21 +71,32 @@ pub fn startup_option() -> Result<auto_launch::AutoLaunch> {
     ))
 }
 
-pub fn lock_instance(home: &Path) -> Result<File> {
+pub fn lock_instance(home: &Path) -> Result<Option<File>> {
     let path = home.join("instance.lock");
     paths::guard(&path)?;
-    File::options()
+    match File::options()
         .create(true)
         .write(true)
         .truncate(false)
         .share_mode(0)
         .open(path)
-        .context("Лаунчер уже открыт или папка настроек недоступна")
+    {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.raw_os_error() == Some(32) => Ok(None),
+        Err(error) => Err(error).context("Папка настроек недоступна"),
+    }
 }
 
-/// Only inspect process names. Never open or terminate the user's game.
-pub fn game_running(_game: Game) -> Result<bool> {
-    let names = &["gta_sa.exe", "gtasa.exe", "gta-sa.exe", "enb.exe"];
+pub fn game_running(exe: &Path) -> Result<bool> {
+    Ok(game_process(exe)?.is_some())
+}
+
+fn game_process(exe: &Path) -> Result<Option<(u32, OwnedHandle)>> {
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+    paths::guard(exe)?;
+    let expected = exe.to_string_lossy().replace('/', "\\").to_lowercase();
     // SAFETY: the snapshot is owned until CloseHandle. The API fills the
     // fixed-size PROCESSENTRY32W buffer using the size supplied here.
     unsafe {
@@ -55,7 +109,7 @@ pub fn game_running(_game: Game) -> Result<bool> {
             ..Default::default()
         };
         let mut next = Process32FirstW(snap, &mut item);
-        let mut result = false;
+        let mut result = None;
         while next != 0 {
             let len = item
                 .szExeFile
@@ -63,9 +117,24 @@ pub fn game_running(_game: Game) -> Result<bool> {
                 .position(|v| *v == 0)
                 .unwrap_or(item.szExeFile.len());
             let name = String::from_utf16_lossy(&item.szExeFile[..len]);
-            if names.iter().any(|n| name.eq_ignore_ascii_case(n)) {
-                result = true;
-                break;
+            if exe
+                .file_name()
+                .is_some_and(|expected| expected.eq_ignore_ascii_case(&name))
+            {
+                let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, item.th32ProcessID);
+                if !process.is_null() {
+                    let mut image = vec![0u16; 32768];
+                    let mut size = image.len() as u32;
+                    let ok = QueryFullProcessImageNameW(process, 0, image.as_mut_ptr(), &mut size);
+                    let process = OwnedHandle::from_raw_handle(process);
+                    if ok != 0
+                        && String::from_utf16_lossy(&image[..size as usize]).to_lowercase()
+                            == expected
+                    {
+                        result = Some((item.th32ProcessID, process));
+                        break;
+                    }
+                }
             }
             next = Process32NextW(snap, &mut item);
         }

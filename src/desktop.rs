@@ -12,7 +12,8 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
-    window::{Window, WindowBuilder},
+    platform::windows::WindowBuilderExtWindows,
+    window::{Icon, Window, WindowBuilder},
 };
 use wry::{
     NewWindowResponse, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
@@ -20,6 +21,8 @@ use wry::{
 };
 
 enum Message {
+    ShowWindow,
+    ExitTray,
     Request(String),
     Push(Value),
     Finished(Value),
@@ -45,6 +48,18 @@ struct App {
 }
 
 impl App {
+    fn game_running(&self) -> bool {
+        if self.testing || self.playing {
+            return self.playing;
+        }
+        let game = self.cfg.prefs.active;
+        self.cfg
+            .library(&self.home, game)
+            .and_then(|lib| lib.file(game.executable()))
+            .and_then(|exe| windows::game_running(&exe))
+            .unwrap_or(false)
+    }
+
     fn snapshot(&self) -> Value {
         let game = self.cfg.prefs.active;
         let lib = self.cfg.library(&self.home, game).and_then(|lib| {
@@ -65,7 +80,7 @@ impl App {
             .ok()
             .and_then(|a| a.is_enabled().ok())
             .unwrap_or(false);
-        json!({"event":"settings","prefs":self.cfg.prefs,"path":path,"archive":available,
+        json!({"event":"settings","gameRunning":self.game_running(),"prefs":self.cfg.prefs,"path":path,"archive":available,
             "pathError":error,"custom":self.cfg.locations.contains_key(&game),"startup":startup,
             "version":env!("CARGO_PKG_VERSION"),"seen":self.cfg.seen_notice,"testing":self.testing,"gallery":cfg!(feature="qa") && self.testing && env::args().any(|a|a=="--screens")})
     }
@@ -242,6 +257,10 @@ impl App {
                 self.cfg.save(&self.home)?;
             }
             "job" => self.operate(v)?,
+            "closeGame" => {
+                let lib = self.cfg.library(&self.home, game)?;
+                windows::close_game(&lib.file(game.executable())?)?;
+            }
             "pause" => {
                 if let Some(c) = &self.active {
                     c.pause(v["value"] == true);
@@ -257,7 +276,7 @@ impl App {
             }
             "minimize" => win.set_minimized(true),
             "maximize" => win.set_maximized(!win.is_maximized()),
-            "close" => self.close(win, flow),
+            "close" => self.hide_to_tray(win),
             #[cfg(feature = "qa")]
             "capture" if self.testing => {
                 let name = v["name"].as_str().context("Нет имени снимка")?;
@@ -271,7 +290,7 @@ impl App {
         }
         Ok(())
     }
-    fn close(&mut self, win: &Window, flow: &mut ControlFlow) {
+    fn hide_to_tray(&mut self, win: &Window) {
         if !win.is_maximized() {
             let s = win.inner_size().to_logical::<u32>(win.scale_factor());
             if s.width >= 800 && s.height >= 500 {
@@ -279,6 +298,10 @@ impl App {
                 let _ = self.cfg.save(&self.home);
             }
         }
+        win.set_visible(false);
+    }
+    fn exit(&mut self, win: &Window, flow: &mut ControlFlow) {
+        self.hide_to_tray(win);
         if let Some(active) = &self.active
             && !self.playing
         {
@@ -297,6 +320,7 @@ fn asset(path: &str) -> Response<Cow<'static, [u8]>> {
             "text/html; charset=utf-8",
             include_bytes!("../ui/index.html"),
         ),
+        "/logo.png" => ("image/png", include_bytes!("../assets/logo.png")),
         "/style.css" => ("text/css; charset=utf-8", include_bytes!("../ui/style.css")),
         "/app.js" => (
             "text/javascript; charset=utf-8",
@@ -325,7 +349,10 @@ pub fn run() -> Result<()> {
     } else {
         paths::app_dir()?
     };
-    let lock = windows::lock_instance(&home)?;
+    let activation = home.join("show-window");
+    let Some(lock) = windows::lock_instance(&home)? else {
+        return paths::write_atomic(&activation, b"");
+    };
     let cfg = if testing {
         Settings::default()
     } else {
@@ -338,7 +365,11 @@ pub fn run() -> Result<()> {
         .primary_monitor()
         .map(|m| m.size().to_logical::<u32>(m.scale_factor()))
         .unwrap_or(LogicalSize::new(1366, 800));
+    let icon = Icon::from_rgba(include_bytes!("../assets/tray.rgba").to_vec(), 32, 32)
+        .context("Не удалось загрузить иконку окна")?;
     let win = WindowBuilder::new()
+        .with_window_icon(Some(icon.clone()))
+        .with_taskbar_icon(Some(icon))
         .with_title("Arizona Fork")
         .with_decorations(false)
         .with_visible(false)
@@ -380,6 +411,47 @@ pub fn run() -> Result<()> {
         .with_url("azfork://localhost/")
         .build(&win)
         .context("Не удалось запустить Microsoft Edge WebView2")?;
+    let tray = if testing {
+        None
+    } else {
+        use tray_icon::menu::{Menu, MenuEvent, MenuItem};
+        let menu = Menu::new();
+        let show = MenuItem::new("Открыть Arizona Fork", true, None);
+        let exit = MenuItem::new("Выйти", true, None);
+        menu.append_items(&[&show, &exit])?;
+        let (show_id, exit_id) = (show.id().clone(), exit.id().clone());
+        let menu_proxy = proxy.clone();
+        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+            if event.id == show_id {
+                let _ = menu_proxy.send_event(Message::ShowWindow);
+            } else if event.id == exit_id {
+                let _ = menu_proxy.send_event(Message::ExitTray);
+            }
+        }));
+        let tray_proxy = proxy.clone();
+        tray_icon::TrayIconEvent::set_event_handler(Some(move |event| {
+            if matches!(
+                event,
+                tray_icon::TrayIconEvent::Click {
+                    button: tray_icon::MouseButton::Left,
+                    button_state: tray_icon::MouseButtonState::Up,
+                    ..
+                }
+            ) {
+                let _ = tray_proxy.send_event(Message::ShowWindow);
+            }
+        }));
+        let icon =
+            tray_icon::Icon::from_rgba(include_bytes!("../assets/tray.rgba").to_vec(), 32, 32)?;
+        Some(
+            tray_icon::TrayIconBuilder::new()
+                .with_tooltip("Arizona Fork")
+                .with_menu(Box::new(menu))
+                .with_menu_on_left_click(false)
+                .with_icon(icon)
+                .build()?,
+        )
+    };
     let net = Net::new()?;
     if !testing {
         let probe = net.clone();
@@ -401,14 +473,16 @@ pub fn run() -> Result<()> {
     if !testing {
         win.set_visible(true);
         if env::args().any(|a| a == "--minimized") {
-            win.set_minimized(true);
+            win.set_visible(false);
         }
     }
     // Native deadline also works while WebView2 is minimized.
     let interval = std::time::Duration::from_secs(600);
+    let mut next_activation = std::time::Instant::now();
+    let mut next_game_status = std::time::Instant::now();
     let mut next_catalog = std::time::Instant::now() + interval;
     events.run(move |event, _, flow| {
-        let _keep_alive = (&lock, &context);
+        let _keep_alive = (&lock, &context, &tray);
         let now = std::time::Instant::now();
         if now >= next_catalog {
             next_catalog = now + interval;
@@ -416,12 +490,42 @@ pub fn run() -> Result<()> {
                 app.feed("mods");
             }
         }
-        *flow = ControlFlow::WaitUntil(next_catalog);
+        if now >= next_activation {
+            next_activation = now + std::time::Duration::from_millis(250);
+            if !testing
+                && !app.closing
+                && activation.exists()
+                && paths::guard(&activation).is_ok()
+                && std::fs::remove_file(&activation).is_ok()
+            {
+                win.set_visible(true);
+                win.set_minimized(false);
+                win.set_focus();
+                next_game_status = now;
+            }
+        }
+        if now >= next_game_status {
+            next_game_status = now + std::time::Duration::from_secs(2);
+            if !testing && !app.closing && !app.playing && win.is_visible() {
+                send(
+                    &web,
+                    &json!({"event":"gameRunning","running":app.game_running()}),
+                );
+            }
+        }
+        *flow = ControlFlow::WaitUntil(next_catalog.min(next_activation).min(next_game_status));
         match event {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
-            } => app.close(&win, flow),
+            } => app.hide_to_tray(&win),
+            Event::UserEvent(Message::ShowWindow) if !app.closing => {
+                win.set_visible(true);
+                win.set_minimized(false);
+                win.set_focus();
+                next_game_status = now;
+            }
+            Event::UserEvent(Message::ExitTray) => app.exit(&win, flow),
             Event::UserEvent(Message::Request(txt)) => {
                 let res = serde_json::from_str(&txt)
                     .map_err(anyhow::Error::from)
@@ -452,9 +556,7 @@ pub fn run() -> Result<()> {
                 }
                 if v["event"] == "playing" {
                     app.playing = true;
-                    if v["minimize"] == true {
-                        win.set_minimized(true);
-                    }
+                    app.hide_to_tray(&win);
                 }
                 send(&web, &v);
             }
@@ -466,8 +568,7 @@ pub fn run() -> Result<()> {
                 }
                 if app.playing {
                     app.playing = false;
-                    win.set_minimized(false);
-                    win.set_focus();
+                    next_game_status = now;
                 }
                 send(&web, &v);
             }

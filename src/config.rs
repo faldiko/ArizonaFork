@@ -114,11 +114,9 @@ impl Profile {
 pub struct Preferences {
     pub active: Game,
     pub profiles: BTreeMap<Game, Profile>,
-    pub minimize_on_play: bool,
     pub limit_mbps: u32,
     pub nicknames: Vec<String>,
     pub seasonal_theme: bool,
-    pub parallel: u8,
 }
 
 impl Default for Preferences {
@@ -126,20 +124,14 @@ impl Default for Preferences {
         Self {
             active: Game::Arizona,
             profiles: Game::ALL.map(|g| (g, Profile::default())).into(),
-            minimize_on_play: true,
             limit_mbps: 0,
             nicknames: vec![],
             seasonal_theme: true,
-            parallel: 12,
         }
     }
 }
 impl Preferences {
     pub fn validate(&self) -> Result<()> {
-        ensure!(
-            (1..=24).contains(&self.parallel),
-            "Некорректное число загрузок"
-        );
         ensure!(
             self.limit_mbps <= 10000
                 && self.nicknames.len() <= 500
@@ -200,7 +192,6 @@ impl Settings {
             }
             if raw["prefs"]["limitMbps"].is_null() {
                 raw["prefs"]["limitMbps"] = 0.into();
-                raw["prefs"]["parallel"] = 12.into();
             }
             if raw["gameFolders"].is_null() {
                 let mut folders = BTreeMap::new();

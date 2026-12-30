@@ -30,7 +30,7 @@ pub fn run(
         game,
         profile,
         job,
-        workers: cfg.prefs.parallel,
+        workers: crate::download::MAX_WORKERS,
     };
     // Opening the window only reads our own index. No manifest or game writes.
     if action == "check" {
@@ -55,8 +55,12 @@ pub fn run(
             "free":crate::paths::free_space(&lib.root)?,"mods":state.summary()}}),
         );
     }
+    let running = windows::game_running(&lib.file(game.executable())?)?;
+    if action == "play" && running {
+        return Ok(json!({"gameRunning":true}));
+    }
     ensure!(
-        !windows::game_running(game)?,
+        !running,
         "Игра уже запущена. Изменения файлов отключены до выхода из игры."
     );
     if action == "play" {
@@ -69,7 +73,7 @@ pub fn run(
             &cfg.installation_id,
             cmd["password"].as_str().unwrap_or(""),
         )?;
-        (job.emit)(json!({"event":"playing","minimize":cfg.prefs.minimize_on_play}));
+        (job.emit)(json!({"event":"playing"}));
         child.wait()?;
         return Ok(json!({}));
     }
