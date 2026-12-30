@@ -29,6 +29,9 @@ jobs:
 
       - name: Test and build release
         shell: pwsh
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: ./scripts/build.ps1
 
       - uses: actions/upload-artifact@v7
