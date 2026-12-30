@@ -1,0 +1,32 @@
+{
+  "github": "",
+  "socials": [
+    {
+      "title": "Telegram",
+      "icon": "send",
+      "url": "https://t.me/your_channel"
+    }
+  ],
+  "mods": [
+    {
+      "id": 1,
+      "title": "Пример",
+      "version": "1.0",
+      "author": "Автор",
+      "category": "script",
+      "shortDescription": "Описание мода",
+      "description": "Замените примеры путей и контрольных сумм своими",
+      "image": "https://raw.githubusercontent.com/OWNER/REPO/main/preview.png",
+      "baseUrl": "https://raw.githubusercontent.com/OWNER/REPO/main/mods/example",
+      "dependencyModsIds": [],
+      "conflictModsIds": [],
+      "files": [
+        {
+          "path": "moonloader/example.lua",
+          "size": 5,
+          "md5": "5d41402abc4b2a76b9719d911017c592"
+        }
+      ]
+    }
+  ]
+}

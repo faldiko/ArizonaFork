@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Arizona Fork</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="scene"><div id="backdrop"></div><div id="silhouette"></div></div>
+  <div id="frame">
+    <header id="head">
+      <div class="brand" title="Arizona Fork">
+        <svg viewBox="0 0 46 42" aria-hidden="true"><path fill="currentColor" d="M22 1h6L46 40H34L24 16 13 40H1Z"/><path fill="white" d="m23.8 24 6.7 16h-14Z"/></svg>
+        <span>FORK</span>
+      </div>
+      <nav id="nav" aria-label="Навигация"></nav>
+      <div class="drag"></div>
+      <button id="player" data-act="nick"></button>
+      <div class="winbuttons">
+        <button data-act="minimize" data-icon="minimize" title="Свернуть"></button>
+        <button data-act="maximize" data-icon="maximize" title="Развернуть"></button>
+        <button data-act="close" data-icon="close" title="Закрыть"></button>
+      </div>
+    </header>
+    <main>
+      <section id="home">
+        <div class="identity">
+          <div class="logoholder"><h1 id="gameName">ARIZONA</h1><img id="wordmark" hidden alt=""></div>
+          <div id="online"></div>
+          <div id="social"></div>
+        </div>
+      </section>
+      <section id="content" hidden></section>
+    </main>
+    <footer id="footer">
+      <div id="progress"></div>
+      <button id="server" data-act="servers"></button>
+      <button id="play" class="primary" data-act="primary" disabled>Загрузка…</button>
+    </footer>
+  </div>
+  <dialog id="dialog"></dialog>
+  <div id="toast" role="status" hidden></div>
+  <script src="/app.js"></script>
+</body></html>

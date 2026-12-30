@@ -1,0 +1,17 @@
+/target
+/*.exe
+/*.dll
+/dist
+/.tools
+*.log
+*.part
+*.tmp
+.vscode/
+.DS_Store
+.env
+.env.*
+*.pem
+*.pfx
+*.key
+/settings.json
+/Arizona Fork Games/

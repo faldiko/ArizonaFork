@@ -1,0 +1,31 @@
+{
+  "github": "",
+  "socials": [
+    {
+      "title": "Сайт проекта",
+      "icon": "globe",
+      "url": "https://arizona-rp.com"
+    },
+    {
+      "title": "Форум",
+      "icon": "forum",
+      "url": "https://forum.arizona-rp.com"
+    },
+    {
+      "title": "ВКонтакте",
+      "icon": "vk",
+      "url": "https://vk.com/arizonastaterp"
+    },
+    {
+      "title": "Telegram",
+      "icon": "send",
+      "url": "https://t.me/arizona_rpcom"
+    },
+    {
+      "title": "Discord",
+      "icon": "discord",
+      "url": "https://discord.gg/arizona-games"
+    }
+  ],
+  "mods": []
+}
