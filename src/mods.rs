@@ -123,6 +123,7 @@ fn mod_path_ok(rel: &str) -> bool {
 fn remove_file(tx: &mut Transaction, lib: &Library, rel: &str, old: &ModFile) -> Result<()> {
     // When the underlying original is missing, a normal game update can restore
     // it. Never fabricate a replacement from the currently installed mod.
+    crate::plugins::check_catalog_path(lib, rel)?;
     let mut source = None;
     if let Some(s) = &old.original {
         let p = lib.root.join(s);
@@ -181,6 +182,7 @@ pub fn install(engine: &Engine<'_>, id: u32) -> Result<State> {
                 mod_path_ok(name),
                 "Мод пытается изменить защищённый файл {name}"
             );
+            crate::plugins::check_catalog_path(lib, name)?;
             let key = name.to_lowercase();
             if let Some(other) = reserved.insert(key.clone(), row.title.clone()) {
                 bail!("«{}» и «{}» заменяют один файл {}", row.title, other, name);

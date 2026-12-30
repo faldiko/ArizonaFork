@@ -69,6 +69,27 @@ pub struct State {
 }
 
 impl State {
+    // Home needs only installed mods. Skip the much larger checksum map without
+    // building a tree and validating thousands of per-file paths on every switch.
+    pub fn local_mods(lib: &Library) -> Result<Vec<serde_json::Value>> {
+        #[derive(Deserialize)]
+        struct Index {
+            #[serde(default)]
+            mods: BTreeMap<u32, InstalledMod>,
+        }
+        let path = lib.meta.join("state.json");
+        paths::guard(&path)?;
+        if !path.try_exists()? {
+            return Ok(vec![]);
+        }
+        let index: Index = serde_json::from_slice(&paths::read_limited(&path, 64 * 1024 * 1024)?)?;
+        Ok(Self {
+            mods: index.mods,
+            ..Self::default()
+        }
+        .summary())
+    }
+
     pub fn load(lib: &Library) -> Result<Self> {
         let path = lib.meta.join("state.json");
         paths::guard(&path)?;

@@ -111,6 +111,10 @@ impl Engine<'_> {
             );
             let key = e.local.to_lowercase();
             seen.insert(key.clone());
+            if mode == Mode::Repair && crate::plugins::has_disabled_copy(self.lib, &e.local)? {
+                // A manual repair must not reactivate an intentionally disabled plugin.
+                continue;
+            }
             if protected.contains(&key) {
                 continue;
             }
@@ -158,7 +162,9 @@ impl Engine<'_> {
         if !fresh {
             for (p, cutoff) in &m.deletions {
                 let key = p.to_lowercase();
-                if seen.contains(&key) {
+                if seen.contains(&key)
+                    || (mode != Mode::Reset && crate::plugins::is_disabled_path(p))
+                {
                     continue;
                 }
                 paths::game_path(p)?;
@@ -194,7 +200,9 @@ impl Engine<'_> {
                 }
             }
             for p in candidates {
-                if seen.contains(&p.to_lowercase()) {
+                if seen.contains(&p.to_lowercase())
+                    || (mode != Mode::Reset && crate::plugins::is_disabled_path(&p))
+                {
                     continue;
                 }
                 plan.removed.insert(p);
@@ -318,6 +326,35 @@ mod tests {
             }],
             ..Manifest::default()
         }
+    }
+
+    #[test]
+    fn repair_keeps_disabled_plugins_and_scripts() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let lib = Library::from_base(home.path(), Game::Arizona)?;
+        let _lock = lib.lock()?;
+        paths::ensure_dir(&lib.file("moonloader")?)?;
+        let engine = Engine {
+            lib: &lib,
+            net: &Net::new()?,
+            game: Game::Arizona,
+            profile: &Profile::default(),
+            job: &Job::silent(),
+            workers: 1,
+        };
+        for name in ["visual.asi", "moonloader/tool.lua"] {
+            let mut m = manifest(b"sample");
+            m.files[0].local = name.into();
+            m.pure_dirs.push("moonloader".into());
+            let disabled = format!("{name}.disabled");
+            fs::write(lib.file(&disabled)?, "keep")?;
+            let plan = engine.plan(&m, &mut State::default(), Mode::Repair)?;
+            assert!(plan.tasks.is_empty() && plan.removed.is_empty());
+            let reset = engine.plan(&m, &mut State::default(), Mode::Reset)?;
+            assert_eq!(reset.tasks.len(), 1);
+            assert!(reset.removed.contains(&disabled));
+        }
+        Ok(())
     }
 
     #[test]

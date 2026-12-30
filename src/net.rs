@@ -136,7 +136,11 @@ impl Net {
         Ok(buf)
     }
 
-    fn from_mirrors<T>(&self, urls: [String; 2], parse: impl Fn(&[u8]) -> Result<T>) -> Result<T> {
+    fn fetch_from_mirrors<T>(
+        &self,
+        urls: [String; 2],
+        parse: impl Fn(&[u8]) -> Result<T>,
+    ) -> Result<T> {
         let mut errs = vec![];
         for url in urls {
             match self.bytes(&url, 16, API_LIMIT).and_then(|b| parse(&b)) {
@@ -151,7 +155,7 @@ impl Net {
     }
 
     pub fn manifest(&self, game: Game, future: bool) -> Result<Manifest> {
-        self.from_mirrors(game.sources().map(|b| format!("{b}/game.json")), |b| {
+        self.fetch_from_mirrors(game.sources().map(|b| format!("{b}/game.json")), |b| {
             Manifest::parse(b, game, future, false)
         })
     }
@@ -274,7 +278,7 @@ impl Net {
             "theme" => THEME.map(|b| format!("{b}/theme.json")),
             _ => bail!("Неизвестный раздел"),
         };
-        self.from_mirrors(urls, |b| {
+        self.fetch_from_mirrors(urls, |b| {
             let mut v: Value = serde_json::from_slice(b)?;
             match name {
                 "servers" => {

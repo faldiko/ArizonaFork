@@ -192,7 +192,7 @@ mod tests {
             assert!(
                 a.contains(&"Player_Test".to_owned()) && !a.contains(&"-modern_scale".to_owned())
             );
-            assert_eq!(a.contains(&"-allow_hdr".to_owned()), true);
+            assert!(a.contains(&"-allow_hdr".to_owned()));
             assert_eq!(a.contains(&"secret".to_owned()), game == Game::Staging);
         }
         p.user_name = "Test -h x".into();

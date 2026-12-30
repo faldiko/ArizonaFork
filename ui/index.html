@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Arizona Fork</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/controls.css">
 </head>
 <body>
   <div id="scene"><div id="backdrop"></div><div id="silhouette"></div></div>
@@ -26,9 +27,13 @@
     <main>
       <section id="home">
         <div class="identity">
-          <div class="logoholder"><h1 id="gameName">ARIZONA</h1><img id="wordmark" hidden alt=""></div>
+          <div class="logoholder"><img id="wordmark" hidden alt=""><h1 id="gameName">ARIZONA</h1></div>
           <div id="online"></div>
           <div id="social"></div>
+        </div>
+        <div id="buildBar">
+          <button id="buildSelect" data-act="builds" aria-haspopup="dialog"></button>
+          <button id="manageBuild" title="Плагины ASI и скрипты Lua" data-act="manageBuild" aria-haspopup="dialog">Управление сборкой</button>
         </div>
       </section>
       <section id="content" hidden></section>
@@ -41,5 +46,6 @@
   </div>
   <dialog id="dialog"></dialog>
   <div id="toast" role="status" hidden></div>
+  <script src="/controls.js"></script>
   <script src="/app.js"></script>
 </body></html>

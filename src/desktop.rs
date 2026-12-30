@@ -2,11 +2,11 @@ use crate::{
     config::{Preferences, Settings},
     job::{Control, Job},
     net::Net,
-    paths::{self, Library},
-    windows, worker,
+    paths, update, windows, worker,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{borrow::Cow, collections::HashSet, env, path::PathBuf, sync::Arc, thread};
 use tao::{
     dpi::LogicalSize,
@@ -26,6 +26,9 @@ enum Message {
     Request(String),
     Push(Value),
     Finished(Value),
+    Plugins(Result<Value>),
+    Checked(Result<Option<update::Release>>),
+    Downloaded(Arc<AtomicBool>, Result<Vec<u8>>),
 }
 type Proxy = EventLoopProxy<Message>;
 
@@ -43,6 +46,13 @@ struct App {
     closing: bool,
     playing: bool,
     testing: bool,
+    plugin_busy: bool,
+    checking: bool,
+    manual_check: bool,
+    updating: Option<Arc<AtomicBool>>,
+    release: Option<update::Release>,
+    status_exe: Option<PathBuf>,
+    last_running: Option<bool>,
     pending: HashSet<String>,
     socials: HashSet<String>,
 }
@@ -52,15 +62,79 @@ impl App {
         if self.testing || self.playing {
             return self.playing;
         }
-        let game = self.cfg.prefs.active;
-        self.cfg
-            .library(&self.home, game)
-            .and_then(|lib| lib.file(game.executable()))
-            .and_then(|exe| windows::game_running(&exe))
-            .unwrap_or(false)
+        self.status_exe
+            .as_ref()
+            .is_some_and(|exe| windows::game_running(exe).unwrap_or(false))
     }
 
-    fn snapshot(&self) -> Value {
+    fn ensure_idle(&self) -> Result<()> {
+        ensure!(
+            self.active.is_none() && !self.plugin_busy && self.updating.is_none(),
+            "Дождитесь завершения операции"
+        );
+        ensure!(!self.game_running(), "Сначала закройте игру");
+        Ok(())
+    }
+
+    fn check_update(&mut self, manual: bool) {
+        if self.testing || self.updating.is_some() {
+            return;
+        }
+        self.manual_check |= manual;
+        if self.checking {
+            return;
+        }
+        self.checking = true;
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            let _ = proxy.send_event(Message::Checked(update::check()));
+        });
+    }
+
+    fn start_update(&mut self, version: &str) -> Result<()> {
+        self.ensure_idle()?;
+        let release = self
+            .release
+            .clone()
+            .filter(|r| r.version.to_string() == version)
+            .context("Проверьте обновления ещё раз")?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.updating = Some(cancel.clone());
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            let result = release.download(&cancel, |done, total| {
+                let _ = proxy.send_event(Message::Push(
+                    json!({"event":"updateProgress","done":done,"total":total}),
+                ));
+            });
+            let _ = proxy.send_event(Message::Downloaded(cancel, result));
+        });
+        Ok(())
+    }
+
+    fn load_plugins(&mut self, cmd: Value) -> Result<()> {
+        ensure!(
+            !self.plugin_busy && self.updating.is_none(),
+            "Дождитесь окончания операции"
+        );
+        if cmd["cmd"] == "togglePlugin" {
+            self.ensure_idle()?;
+        } else {
+            ensure!(
+                self.playing || self.active.is_none(),
+                "Дождитесь окончания операции"
+            );
+        }
+        let (home, cfg, proxy) = (self.home.clone(), self.cfg.clone(), self.proxy.clone());
+        self.plugin_busy = true;
+        thread::spawn(move || {
+            let result = worker::plugins(&home, &cfg, &cmd);
+            let _ = proxy.send_event(Message::Plugins(result));
+        });
+        Ok(())
+    }
+
+    fn snapshot(&mut self) -> Value {
         let game = self.cfg.prefs.active;
         let lib = self.cfg.library(&self.home, game).and_then(|lib| {
             if !self.testing && !self.cfg.locations.contains_key(&game) {
@@ -68,6 +142,9 @@ impl App {
             }
             Ok(lib)
         });
+        self.status_exe = lib.as_ref().ok().map(|l| l.client.join(game.executable()));
+        let running = self.game_running();
+        self.last_running = Some(running);
         let (path, available, error) = match lib {
             Ok(lib) => (
                 lib.client.display().to_string(),
@@ -80,7 +157,7 @@ impl App {
             .ok()
             .and_then(|a| a.is_enabled().ok())
             .unwrap_or(false);
-        json!({"event":"settings","gameRunning":self.game_running(),"prefs":self.cfg.prefs,"path":path,"archive":available,
+        json!({"event":"settings","gameRunning":running,"builds":self.cfg.build_list(game),"prefs":self.cfg.prefs,"path":path,"archive":available,
             "pathError":error,"custom":self.cfg.locations.contains_key(&game),"startup":startup,
             "version":env!("CARGO_PKG_VERSION"),"seen":self.cfg.seen_notice,"testing":self.testing,"gallery":cfg!(feature="qa") && self.testing && env::args().any(|a|a=="--screens")})
     }
@@ -102,7 +179,10 @@ impl App {
         });
     }
     fn operate(&mut self, cmd: Value) -> Result<()> {
-        ensure!(self.active.is_none(), "Дождитесь завершения операции");
+        ensure!(
+            self.active.is_none() && !self.plugin_busy && self.updating.is_none(),
+            "Дождитесь завершения операции"
+        );
         let action = cmd["action"].as_str().context("Нет команды")?.to_owned();
         ensure!(
             !self.testing || action == "check",
@@ -170,6 +250,7 @@ impl App {
         match action {
             "init" => {
                 send(view, &self.snapshot());
+                self.check_update(false);
                 for key in ["servers", "theme", "mods"] {
                     self.feed(key);
                 }
@@ -190,6 +271,9 @@ impl App {
                     "Дождитесь окончания операции"
                 );
                 let switched = game != prefs.active;
+                if switched {
+                    self.ensure_idle()?;
+                }
                 if let Some(ctrl) = &self.active {
                     ctrl.set_limit(prefs.limit_mbps);
                 }
@@ -201,29 +285,67 @@ impl App {
                     send(view, &self.snapshot());
                 }
             }
-            "pick" | "defaultPath" => {
-                ensure!(
-                    self.active.is_none(),
-                    "Остановите загрузку перед сменой папки"
-                );
+            "pick" | "selectBuild" | "renameBuild" | "forgetBuild" | "defaultPath" => {
+                self.ensure_idle()?;
                 let mut next = self.cfg.clone();
                 if action == "pick" {
                     let Some(dir) = rfd::FileDialog::new()
-                        .set_title("Выберите пустую папку или готовую сборку Arizona RP")
+                        .set_title("Выберите пустую папку или сборку с gta_sa.exe")
                         .set_parent(win)
                         .pick_folder()
                     else {
                         return Ok(());
                     };
-                    Library::at(&dir, game)?;
-                    next.locations.insert(game, dir);
+                    next.add_build(game, dir)?;
                 } else {
-                    next.locations.remove(&game);
+                    let (op, index) = if action == "defaultPath" {
+                        ("selectBuild", 0)
+                    } else {
+                        (
+                            action,
+                            v["index"].as_u64().context("Выберите сборку")? as usize,
+                        )
+                    };
+                    next.edit_build(game, index, op, v["name"].as_str().unwrap_or(""))?;
                 }
+                let changed = next.locations != self.cfg.locations;
                 next.save(&self.home)?;
                 self.cfg = next;
-                send(view, &self.snapshot());
+                if changed {
+                    send(view, &self.snapshot());
+                } else {
+                    send(
+                        view,
+                        &json!({"event":"builds","builds":self.cfg.build_list(game)}),
+                    );
+                }
             }
+            "localMods" => {
+                let (home, cfg, proxy) = (self.home.clone(), self.cfg.clone(), self.proxy.clone());
+                let request_id = v["requestId"].as_u64().unwrap_or(0);
+                thread::spawn(move || {
+                    let result = cfg
+                        .library(&home, game)
+                        .and_then(|lib| crate::library::State::local_mods(&lib));
+                    let value = match result {
+                        Ok(items) => {
+                            json!({"event":"localMods","requestId":request_id,"items":items})
+                        }
+                        Err(e) => {
+                            json!({"event":"localMods","requestId":request_id,"error":format!("{e:#}")})
+                        }
+                    };
+                    let _ = proxy.send_event(Message::Push(value));
+                });
+            }
+            "plugins" | "togglePlugin" => self.load_plugins(v)?,
+            "checkUpdate" => self.check_update(true),
+            "cancelUpdate" => {
+                if let Some(cancel) = self.updating.take() {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            }
+            "installUpdate" => self.start_update(v["version"].as_str().unwrap_or(""))?,
             "folder" => {
                 let lib = self.cfg.library(&self.home, game)?;
                 if v["archive"] == true {
@@ -320,8 +442,17 @@ fn asset(path: &str) -> Response<Cow<'static, [u8]>> {
             "text/html; charset=utf-8",
             include_bytes!("../ui/index.html"),
         ),
+        "/desert.svg" => ("image/svg+xml", include_bytes!("../assets/desert.svg")),
         "/logo.png" => ("image/png", include_bytes!("../assets/logo.png")),
         "/style.css" => ("text/css; charset=utf-8", include_bytes!("../ui/style.css")),
+        "/controls.css" => (
+            "text/css; charset=utf-8",
+            include_bytes!("../ui/controls.css"),
+        ),
+        "/controls.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/controls.js"),
+        ),
         "/app.js" => (
             "text/javascript; charset=utf-8",
             include_bytes!("../ui/app.js"),
@@ -350,7 +481,7 @@ pub fn run() -> Result<()> {
         paths::app_dir()?
     };
     let activation = home.join("show-window");
-    let Some(lock) = windows::lock_instance(&home)? else {
+    let Some(lock) = update::acquire(&home)? else {
         return paths::write_atomic(&activation, b"");
     };
     let cfg = if testing {
@@ -467,6 +598,13 @@ pub fn run() -> Result<()> {
         closing: false,
         playing: false,
         testing,
+        plugin_busy: false,
+        checking: false,
+        manual_check: false,
+        updating: None,
+        release: None,
+        status_exe: None,
+        last_running: None,
         pending: HashSet::new(),
         socials: HashSet::new(),
     };
@@ -481,9 +619,19 @@ pub fn run() -> Result<()> {
     let mut next_activation = std::time::Instant::now();
     let mut next_game_status = std::time::Instant::now();
     let mut next_catalog = std::time::Instant::now() + interval;
+    let update_interval = std::time::Duration::from_secs(2 * 60 * 60);
+    let mut next_release = std::time::Instant::now() + update_interval;
     events.run(move |event, _, flow| {
         let _keep_alive = (&lock, &context, &tray);
         let now = std::time::Instant::now();
+        if now >= next_release {
+            if !app.testing && !app.closing && app.active.is_none() && !app.game_running() {
+                app.check_update(false);
+                next_release = now + update_interval;
+            } else {
+                next_release = now + interval;
+            }
+        }
         if now >= next_catalog {
             next_catalog = now + interval;
             if !app.testing && !app.closing {
@@ -507,10 +655,11 @@ pub fn run() -> Result<()> {
         if now >= next_game_status {
             next_game_status = now + std::time::Duration::from_secs(2);
             if !testing && !app.closing && !app.playing && win.is_visible() {
-                send(
-                    &web,
-                    &json!({"event":"gameRunning","running":app.game_running()}),
-                );
+                let running = app.game_running();
+                if app.last_running != Some(running) {
+                    app.last_running = Some(running);
+                    send(&web, &json!({"event":"gameRunning","running":running}));
+                }
             }
         }
         *flow = ControlFlow::WaitUntil(next_catalog.min(next_activation).min(next_game_status));
@@ -531,7 +680,66 @@ pub fn run() -> Result<()> {
                     .map_err(anyhow::Error::from)
                     .and_then(|v| app.request(v, &win, &web, flow));
                 if let Err(e) = res {
-                    send(&web, &json!({"event":"error","error":format!("{e:#}")}));
+                    let cmd = serde_json::from_str::<Value>(&txt)
+                        .ok()
+                        .map(|v| v["cmd"].clone());
+                    send(
+                        &web,
+                        &json!({"event":"error","cmd":cmd,"error":format!("{e:#}")}),
+                    );
+                }
+            }
+            Event::UserEvent(Message::Plugins(result)) => {
+                app.plugin_busy = false;
+                match result {
+                    Ok(v) => send(&web, &v),
+                    Err(e) => send(&web, &json!({"event":"plugins","error":format!("{e:#}")})),
+                }
+            }
+            Event::UserEvent(Message::Checked(result)) => {
+                app.checking = false;
+                let manual = std::mem::take(&mut app.manual_check);
+                match result {
+                    Ok(available) => {
+                        app.release = available;
+                        let release = app
+                            .release
+                            .as_ref()
+                            .map(|r| json!({"version":r.version.to_string(),"size":r.size}));
+                        send(
+                            &web,
+                            &json!({"event":"updateChecked","manual":manual,"release":release}),
+                        );
+                    }
+                    Err(e) if manual => send(
+                        &web,
+                        &json!({"event":"updateChecked","manual":true,"error":format!("{e}")}),
+                    ),
+                    Err(_) => {}
+                }
+            }
+            Event::UserEvent(Message::Downloaded(cancel, result)) => {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                app.updating = None;
+                if app.closing {
+                    return;
+                }
+                let installed = result.and_then(|data| {
+                    app.ensure_idle()?;
+                    app.cfg.save(&app.home)?;
+                    update::install(&app.home, &data)
+                });
+                match installed {
+                    Ok(()) => {
+                        app.closing = true;
+                        *flow = ControlFlow::Exit;
+                    }
+                    Err(e) => send(
+                        &web,
+                        &json!({"event":"updateError","error":format!("{e:#}")}),
+                    ),
                 }
             }
             Event::UserEvent(Message::Push(v)) => {
@@ -566,8 +774,9 @@ pub fn run() -> Result<()> {
                     *flow = ControlFlow::Exit;
                     return;
                 }
-                if app.playing {
+                if v["action"] == "play" {
                     app.playing = false;
+                    app.last_running = None;
                     next_game_status = now;
                 }
                 send(&web, &v);

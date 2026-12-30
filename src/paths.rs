@@ -188,6 +188,19 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     result
 }
 
+/// Move on the same volume. MoveFileW never replaces an existing destination.
+pub fn move_new(src: &Path, dst: &Path) -> Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+    guard(src)?;
+    guard(dst)?;
+    let (a, b) = (wide(src.as_os_str()), wide(dst.as_os_str()));
+    // SAFETY: both UTF-16 paths are terminated and live for the duration of the call.
+    if unsafe { MoveFileW(a.as_ptr(), b.as_ptr()) } == 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    Ok(())
+}
+
 pub fn save_json<T: Serialize>(path: &Path, data: &T) -> Result<()> {
     write_atomic(path, &serde_json::to_vec_pretty(data)?)
 }
@@ -308,7 +321,7 @@ impl Library {
         Ok(self.file("gta_sa.exe")?.is_file())
     }
     // Guard only writes. A game launch never needs a marker or a repair journal.
-    fn check_destination(&self) -> Result<()> {
+    pub fn check_destination(&self) -> Result<()> {
         if !self.root.try_exists()? || self.has_client()? || self.meta.is_dir() {
             return Ok(());
         }

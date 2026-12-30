@@ -97,6 +97,13 @@ fn game_process(exe: &Path) -> Result<Option<(u32, OwnedHandle)>> {
     };
     paths::guard(exe)?;
     let expected = exe.to_string_lossy().replace('/', "\\").to_lowercase();
+    let target: Vec<u16> = exe
+        .file_name()
+        .context("Нет имени игры")?
+        .to_string_lossy()
+        .to_ascii_lowercase()
+        .encode_utf16()
+        .collect();
     // SAFETY: the snapshot is owned until CloseHandle. The API fills the
     // fixed-size PROCESSENTRY32W buffer using the size supplied here.
     unsafe {
@@ -116,10 +123,10 @@ fn game_process(exe: &Path) -> Result<Option<(u32, OwnedHandle)>> {
                 .iter()
                 .position(|v| *v == 0)
                 .unwrap_or(item.szExeFile.len());
-            let name = String::from_utf16_lossy(&item.szExeFile[..len]);
-            if exe
-                .file_name()
-                .is_some_and(|expected| expected.eq_ignore_ascii_case(&name))
+            if len == target.len()
+                && item.szExeFile[..len].iter().zip(&target).all(|(&c, &t)| {
+                    c == t || (c <= 127 && u16::from((c as u8).to_ascii_lowercase()) == t)
+                })
             {
                 let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, item.th32ProcessID);
                 if !process.is_null() {

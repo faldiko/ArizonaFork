@@ -4,6 +4,12 @@ const $=id=>document.getElementById(id);
 const send=(cmd, data={})=>window.ipc.postMessage(JSON.stringify({cmd,...data}));
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const glyphs={
+ layers:'m12 3 10 5-10 5L2 8ZM2 12l10 5 10-5M2 16l10 5 10-5',
+ sliders:'M3 6h4m4 0h10M3 12h10m4 0h4M3 18h5m4 0h9M11 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm6 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm-5 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z',
+ plus:'M12 4v16M4 12h16',trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
+ search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Zm-2 5.5 5 5',
+ code:'m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
+ puzzle:'M4 4h6a2.5 2.5 0 1 1 5 0h5v6a2.5 2.5 0 1 0 0 5v5h-6a2.5 2.5 0 1 0-5 0H4v-6a2.5 2.5 0 1 0 0-5Z',
  home:'M3 10 12 3 21 10V21H15V14H9V21H3Z',box:'M12 2 22 7.5 12 13 2 7.5Z M2 7.5V17L12 22 22 17V7.5 M12 13V22M7 5 17 10.2',
  settings:'M9 3 10 1h4l1 3 3 1 3-1 2 4-2 2v4l2 2-2 4-3-1-3 1-1 3h-4l-1-3-3-1-3 1-2-4 2-2v-4L1 8l2-4 3 1 3-1ZM16 12a4 4 0 1 0-8 0 4 4 0 0 0 8 0Z',
  bell:'M5 10a7 7 0 1 1 14 0v4l2 4H3l2-4Zm5 11h4M12 3V1',
@@ -52,6 +58,7 @@ function toast(text,ms=4000){
 }
 function modal(title,body,foot='',wide=false){
  const el=$('dialog');
+ el.dataset.mode='';
  el.className=wide?'wide':'';
  el.innerHTML=`<div class="top"><h2>${esc(title)}</h2>${button('dismiss','','close','close','aria-label="Закрыть"')}</div>${body}${foot?`<div class="foot">${foot}</div>`:''}`;
  if(!el.open)el.showModal();else reveal(el,8);
@@ -62,13 +69,15 @@ function confirmBox(title,body,ok,cb){
 }
 function error(text){modal("Не удалось выполнить действие",`<p>${esc(text)}</p>`,button("dismiss","Понятно"))}
 function start(action,more={}){
+ if(updating||pluginBusy)return;
  if(isActive()){if(action==='check')queuedCheck=true;else toast('Сначала завершите текущую операцию');return}
- if(action==='check'&&cfg.pathError){failure=cfg.pathError;renderFooter();return}
+ if(action==='check'&&cfg.pathError){failure=cfg.pathError;renderFooter();suggestUpdate();return}
  job=action;failure='';paused=false;progress=null;renderFooter();
  send("job",{action,...more});
 }
 function renderHeader(){
  document.body.dataset.game=base();
+ $('player').title=p.userName||'Менеджер ников';
  $('player').innerHTML=icon('user')+`<span>${esc(p.userName||'Ввести ник')}</span>`+icon('edit');
  const previousTab=$('nav').querySelector('.current')?.getBoundingClientRect();
  $('nav').innerHTML=Object.entries(titleMap).filter(([id])=>!(id==='mods'&&game==='arizona_staging')&&!(id==='mods'&&game==='arizonav'))
@@ -88,9 +97,15 @@ function themeArt(){
  $('backdrop').style.backgroundImage=bg?`url("${bg}")`:'';
  $('silhouette').style.backgroundImage=character?`url("${character}")`:'';
  $('gameName').textContent=base()==='arizonav'?'ARIZONA V':'ARIZONA';
- if($('wordmark').getAttribute("src")!==logo){
+ if(($('wordmark').getAttribute("src")||'')!==logo){
   $('wordmark').hidden=true;$('gameName').hidden=false;
-  $('wordmark').onload=()=>{$('wordmark').hidden=false;$('gameName').hidden=true};
+  const holder=$('wordmark').parentElement;
+  holder.classList.remove('compact');
+  $('wordmark').onload=()=>{
+   const compact=$('wordmark').naturalWidth<1.6*$('wordmark').naturalHeight;
+   holder.classList.toggle('compact',compact);
+   $('wordmark').hidden=false;$('gameName').hidden=!compact;
+  };
   if(logo)$('wordmark').src=logo;else $('wordmark').removeAttribute('src');
  }
 }
@@ -112,6 +127,7 @@ function reveal(el, distance=12, delay=0){
  ],{id:'reveal',duration:360,delay,fill:'backwards',easing:'cubic-bezier(.2,.8,.2,1)'});
 }
 function renderFooter(){
+ renderBuildBar();
  const server=current();
  const setHtml=(el,html)=>{if(el._markup!==html){el.innerHTML=html;el._markup=html}};
  setHtml($('server'),server?avatar(server)+serverText(server)+icon('up'):icon("globe")+'Выбрать сервер'+icon('up'));
@@ -123,6 +139,7 @@ function renderFooter(){
  let buttonIcon='download',disabled=false;
  const phase=progress?.phase;
  if(playing||gameRunning){control='play';top='Игра запущена';sub='';percent=100;label='Закрыть';buttonIcon='close'}
+ else if(job==='check'){top='Открываем сборку…';label='Подождите';control=buttonIcon='refresh';disabled=true}
  else if(job){
   control='refresh';percent=progress?.percent||0;
   top=paused?'Загрузка приостановлена':({download:'Загрузка',rehash:'Сверка с диском',check:'Проверка файлов',manifest:'Проверка обновлений',apply:'Применение изменений',drivers:'Установка компонентов',mods:'Проверка модов',launch:'Запуск игры',connect:'Подключение',ready:'Готово к игре'})[phase]||(job==='play'?'Запуск игры':'Подготовка');
@@ -200,16 +217,17 @@ function renderSettings(){
   <article class="panel"><div class="row between"><h2>Настройки игры</h2><small>${esc(names[game])}</small></div>
   ${game==='arizonav'?'<p>Клиент RAGE MP управляет настройками GTA V.</p>':`<label class="setting">Оперативная память<select id="memory">${[1024,2048,3072,4096].map(m=>`<option value="${m}" ${m===p.memory?'selected':''}>${m} МБ</option>`).join('')}</select></label>${gameParams}`}</article>
   </div><div class="stack"><article class="panel"><h3>Файлы игры</h3><div class="path">${esc(cfg.pathError||cfg.path)}</div>
-  <div class="row">${button("pick","Изменить","folder")}${button("folder","Открыть","link","soft",status?.installed?'':'disabled')}${cfg.custom?button('defaultPath','По умолчанию'):''}</div>
+  <div class="row">${button("builds",`<span>${esc(currentBuild().name)}</span>${icon("down")}`,"layers","soft settings-build")}${button("folder","Открыть","folder","soft",cfg.pathError?'disabled':'')}</div>
   <p class="small" style="margin-top:1em">${status?`Свободно ${bytes(status.free)}`:'Игра устанавливается прямо в выбранную папку'}</p>
-  <div class="row">${button("repair","Починить игру","shield")}${cfg.archive?button('archive','Архив','folder'):''}</div></article>
+  <div class="row">${button("manageBuild","Управление сборкой","sliders")}${button("repair","Починить игру","shield")}${cfg.archive?button('archive','Архив','folder'):''}</div></article>
   <article class="panel"><h3>Лаунчер</h3>
   ${toggle('startup','Автозапуск с Windows','Открывать свёрнутым при входе в систему.',cfg.startup,'launcher')}
   ${toggle('seasonalTheme','Сезонное оформление','Фон и логотип из ленты проекта.',prefs.seasonalTheme,'launcher')}
   <label class="setting">Лимит, Мбит/с <small>0 — без ограничения</small><input type="number" min="0" max="10000" id="limit" style="width:7em" value="${prefs.limitMbps}"></label>
   </article>
-  <article class="panel"><h3>Arizona Fork · ${esc(cfg.version)}</h3><p class="small">Независимый лаунчер</p></article>
+  <article class="panel about"><div><h3>Arizona Fork · ${esc(cfg.version)}</h3><small>Независимый лаунчер</small></div><div id="updatePanel"></div></article>
   </div></div>`;
+ updatePanel();
  content.scrollTop=last;
 }
 function nickBox(){
@@ -240,10 +258,11 @@ function serverList(){
   return `<div class="serverrow ${p.server===id?'active':''}"><button data-act="server" data-id="${id}" class="choose" ${!s.maxplayers?'disabled':''}>${avatar(s)}${serverText({...s,name:`#${id}  ${s.name}`})}${s.experienceMultiplier>1?`<span class="mult">×${Number(s.experienceMultiplier)}</span>`:''}</button>${button('favorite','','star',`fav ${p.favorites.includes(id)?'on':''}`,`data-id="${id}" title="Избранное"`)}</div>`;
  }).join('')||'<div class="empty">Серверов нет</div>';
 }
+let modIndexRequest=0;
 function renderMods(){
- $('content').innerHTML=`<div class="row between"><h2>Моды</h2><input id="findMod" class="fill" placeholder="Название">${button("reloadMods","","refresh","square",'title="Обновить"')}</div><div id="modGrid"></div>`;
+ $('content').innerHTML=`<div class="row between mod-tools"><h2>Моды</h2><label class="search">${icon("search")}<input type="search" id="findMod" placeholder="Название" aria-label="Название мода"></label>${button("reloadMods","","refresh","square",'title="Обновить" aria-label="Обновить каталог"')}</div><div id="modGrid"></div>`;
  $('findMod').oninput=modList;
- send('fetch',{key:'mods'})
+ if(!mods||modsGame!==game)send('fetch',{key:'mods'});
  modList();
 }
 function allMods(){
@@ -253,12 +272,20 @@ function allMods(){
 function modList(){
  if(!$('modGrid'))return;
  const query=$('findMod').value.trim().toLowerCase();
+ if(status?.installed&&!status.mods){
+  if(!status.indexRequest){
+   status.indexRequest=++modIndexRequest;
+   send('localMods',{requestId:status.indexRequest});
+  }
+  $('modGrid').innerHTML='<div class="empty">Читаем список установленных модов…</div>';
+  return;
+ }
  const installed=status?.mods||[];
  const list=allMods().filter(m=>String(m.title||'').toLowerCase().includes(query));
  $('modGrid').innerHTML=list.length?`<div class="mgrid">${list.map(m=>{
   const id=Number(m.id),old=installed.find(x=>x.id===id);
   return `<article class="mod">${image(m.image)}<div class="info"><small>${esc(m.author)} · v${esc(m.version)}</small><h3>${esc(m.title)}</h3><p>${esc(m.shortDescription)}</p><div class="row">${button('modInfo','Подробнее','','soft',`data-id="${id}"`)}${old?button('modRemove','Удалить','','soft warn',`data-id="${id}"`):''}${!old||String(m.version)!==old.version?button('modInstall',old?'Обновить':'Установить','','primary',`data-id="${id}"`):''}</div></div></article>`;
- }).join('')}</div>`:`<div class="empty">${mods?mods.mods.length?'Ничего не найдено':'В каталоге пока нет модов':'Загрузка каталога…'}</div>`;
+ }).join('')}</div>`:`<div class="catalog-empty"><div class="empty-box">${icon(query?"search":"box")}</div><h3>${query?"Ничего не найдено":mods?"Каталог пока пуст":"Загрузка каталога…"}</h3>${query?"Попробуйте другое название":mods?`<span>Локальные ASI и Lua доступны в управлении сборкой.</span>${button("manageBuild","Управление сборкой","sliders")}`:""}</div>`;
 }
 function primary(){
  if(playing||gameRunning){
@@ -282,13 +309,14 @@ function primary(){
 
 
 function changeGame(id){
- if(isActive()){toast('Дождитесь окончания операции');return false}
+ if(buildLocked()){toast('Закройте игру и дождитесь окончания операции');return false}
  if(!names[id]||id===game)return false;
  prefs.active=id;page='home';saving(true);return true;
 }
 function action(b){
  const a=b.dataset.act,k=b.dataset.id,id=Number(k);
  switch(a){
+  default:controlAction(a,b,k,id);break;
   case 'close':case 'minimize':case 'maximize':case 'folder':case 'pick':case 'defaultPath':send(a);break;
   case 'archive':send('folder',{archive:true});break;
   case 'url':send('url',{url:b.dataset.url});break;
@@ -330,7 +358,18 @@ document.addEventListener('click',e=>{const b=e.target.closest('button[data-act]
 document.addEventListener('error',e=>{if(e.target instanceof HTMLImageElement)e.target.hidden=true},true);
 document.addEventListener('contextmenu',e=>{if(e.target.tagName!=='INPUT')e.preventDefault()});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='nick'){e.preventDefault();saveNick()}if(e.key==='Escape'&&!$('dialog').open&&page!=='home'){page='home';render()}});
-$('dialog').addEventListener('click',e=>{if(e.target===$('dialog')){const r=e.target.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)e.target.close()}});
+$('dialog').addEventListener('click',e=>{if(!updating&&e.target===$('dialog')){const r=e.target.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)e.target.close()}});
+$('dialog').addEventListener('cancel',e=>{if(updating)e.preventDefault()});
+$('dialog').addEventListener('close',()=>{
+ setTimeout(()=>{
+  const dialog=$('dialog');
+  if(!dialog.open&&dialog.dataset.mode==='plugins'){
+   plugins=[];dialog.replaceChildren();dialog.dataset.mode='';
+  }
+  suggestUpdate();
+ },300)
+});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(cfg)renderFooter();suggestUpdate()}});
 $('head').onmousedown=e=>{if(!e.target.closest('button')&&e.button===0)send('drag')};
 $('head').ondblclick=e=>{if(!e.target.closest('button'))send('maximize')};
 document.addEventListener('change',e=>{
@@ -405,13 +444,29 @@ window.receive=m=>{
  if(m.event==='captured'){shotDone?.();return}
  if(m.event==='settings'){
   const first=!cfg;
+  if($('dialog').dataset.mode==='builds')$('dialog').close();
   gameRunning=!!m.gameRunning;
   cfg=m;prefs=m.prefs;game=prefs.active;p=prefs.profiles[game];seen=m.seen;
   failure='';status=null;selectDefault();render();start("check");
   if(first&&!cfg.testing){
    setInterval(()=>{if(!playing&&!gameRunning&&!job)send('fetch',{key:'servers'})},60000);
   }
- }else if(m.event==='data'){
+ }else if(m.event==='builds'){
+  cfg.builds=m.builds;renderBuildBar();if(page==='settings')renderSettings();
+  if($('dialog').open)buildsBox();
+ }else if(m.event==='localMods'){
+  if(!status||status.indexRequest!==m.requestId)return;
+  status.mods=m.items||[];
+  if(m.error)toast('Не удалось прочитать список установленных модов');
+  if(page==='mods')modList();
+ }else if(m.event==='plugins'){pluginReply(m);suggestUpdate()}
+ else if(m.event==='updateChecked'){updateReply(m)}
+ else if(m.event==='updateProgress'&&updating){
+  $('updateBar').style.width=(100*m.done/m.total)+'%';
+  $('updateStatus').textContent=m.done===m.total?'Перезапускаем лаунчер…':bytes(m.done)+' / '+bytes(m.total);
+  if(m.done===m.total)$('dialog').querySelector('[data-act=cancelUpdate]').disabled=true;
+ }else if(m.event==='updateError'){updateError(m.error)}
+ else if(m.event==='data'){
   cached[m.key]=m.cached;
   if(m.key==='mods'){if(m.game!==game)return;if(!m.data&&mods&&modsGame===game){toast(m.error);return}mods=m.data||{mods:[]};modsGame=game;renderHome();if(page==='mods')modList();if(m.cached)toast(m.data?'GitHub недоступен. Показан последний сохранённый каталог.':m.error);return}
   if(m.data){
@@ -420,8 +475,8 @@ window.receive=m=>{
   }else if(m.key==='servers'){$('online').textContent='Серверы временно недоступны'}
   testReady();
  }else if(m.event==='startup'){cfg.startup=m.value}
- else if(m.event==='progress'){progress=m;renderFooter()}
- else if(m.event==='gameRunning'&&gameRunning!==m.running){gameRunning=m.running;renderFooter()}
+ else if(m.event==='progress'){progress=m;if(!document.hidden||cfg.testing)renderFooter()}
+ else if(m.event==='gameRunning'&&gameRunning!==m.running){gameRunning=m.running;renderFooter();renderPluginState();refreshBuildLocks();suggestUpdate()}
  else if(m.event==='playing'){playing=true;renderFooter()}
  else if(m.event==='finished'){
   if(m.action==='play')gameRunning=false;
@@ -432,7 +487,7 @@ window.receive=m=>{
    if(m.value.preview){status=m.value.preview;renderFooter();primary();return}
    if(m.value.report){status=m.value.report}
    if(m.value.gameRunning)gameRunning=true;
-   if(m.value.mods&&status){status.mods=m.value.mods;queuedCheck=true}
+   if(m.value.mods&&status)status.mods=m.value.mods;
    if(m.action!=='check'&&m.action!=='play')toast(({install:'Игра установлена',update:'Файлы обновлены',modInstall:'Мод установлен',modRemove:'Мод удалён',drivers:'Установка завершена'})[m.action]||`Проверка завершена. Заменено файлов — ${m.value.report?.changed||0}`);
   }
   renderFooter();
@@ -440,9 +495,19 @@ window.receive=m=>{
   if(page==='mods')modList();
   testReady();
   if(queuedCheck){queuedCheck=false;start('check')}
-
- }else if(m.event==='error'){error(m.error)}
+  refreshBuildLocks();
+  if($('dialog').open&&$('dialog').dataset.mode==='plugins'){
+   if(m.action==='check')loadPlugins();else renderPluginState();
+  }
+  suggestUpdate();
+ }else if(m.event==='error'){
+  if(m.cmd==='installUpdate'){updateError(m.error);return}
+  if(m.cmd==='plugins'||m.cmd==='togglePlugin'){pluginReply(m);return}
+  if(m.cmd==='job'){job='';renderFooter()}
+  error(m.error)
+ }
 };
 document.querySelectorAll('[data-icon]').forEach(b=>b.innerHTML=icon(b.dataset.icon));
+$('manageBuild').insertAdjacentHTML('afterbegin',icon('sliders'));
 send('init');
 

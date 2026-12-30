@@ -154,6 +154,7 @@ pub struct Settings {
     pub prefs: Preferences,
     #[serde(rename = "gameFolders")]
     pub locations: BTreeMap<Game, PathBuf>,
+    pub builds: BTreeMap<Game, Vec<crate::builds::Build>>,
     pub installation_id: String,
     pub bounds: (u32, u32),
     pub seen_notice: u64,
@@ -164,6 +165,7 @@ impl Default for Settings {
         Self {
             prefs: Preferences::default(),
             locations: BTreeMap::new(),
+            builds: BTreeMap::new(),
             installation_id: Uuid::new_v4().simple().to_string(),
             bounds: (1280, 746),
             seen_notice: 0,
@@ -177,7 +179,10 @@ impl Settings {
         if path.try_exists()? {
             let mut raw: serde_json::Value =
                 serde_json::from_slice(&paths::read_limited(&path, 512 * 1024)?)?;
-            for key in ["profiles", "gameFolders"] {
+            if raw["builds"].is_null() {
+                raw["builds"] = serde_json::json!({});
+            }
+            for key in ["profiles", "gameFolders", "builds"] {
                 let obj = if key == "profiles" {
                     &mut raw["prefs"][key]
                 } else {
@@ -212,6 +217,7 @@ impl Settings {
                 .context("Не удалось прочитать settings.json. Файл сохранён без изменений.")?;
             for game in Game::ALL {
                 cfg.prefs.profiles.entry(game).or_default();
+                cfg.import_builds(game)?;
             }
             cfg.prefs.validate()?;
             ensure!(
@@ -221,7 +227,10 @@ impl Settings {
             );
             return Ok(cfg);
         }
-        let cfg = Self::default();
+        let mut cfg = Self::default();
+        for game in Game::ALL {
+            cfg.import_builds(game)?;
+        }
         cfg.save(home)?;
         Ok(cfg)
     }
