@@ -2,23 +2,31 @@ name: Arizona Fork Windows
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '1. MLS/**'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: windows-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 45
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check package version
+        id: version
+        shell: pwsh
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: ./scripts/prepare-version.ps1 -Before "$env:BEFORE"
 
       - name: Prepare Rust and launcher configuration
         shell: pwsh
@@ -40,3 +48,33 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 14
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: ArizonaFork-Windows-x64
+          path: dist
+      - name: Publish Windows release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists"
+            exit 0
+          fi
+          cd dist
+          test -s "Arizona Fork.exe"
+          test -s launcher.json
+          archive="ArizonaFork-$TAG-Windows-x64.zip"
+          zip -q "../$archive" ./*
+          cd ..
+          gh release create "$TAG" "$archive" --target "$GITHUB_SHA" --title "Arizona Fork $TAG" --generate-notes
