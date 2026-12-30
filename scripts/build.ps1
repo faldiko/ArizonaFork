@@ -2,7 +2,7 @@ param([string]$Destination = (Join-Path $PSScriptRoot '..\dist'))
 $ErrorActionPreference='Stop'
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
-    cargo test --locked
+    if ($env:GITHUB_ACTIONS -eq 'true') { cargo test --locked --release } else { cargo test --locked }
     if($LASTEXITCODE -ne 0){throw 'Tests failed'}
     cargo build --locked --release
     if($LASTEXITCODE -ne 0){throw 'Build failed'}
