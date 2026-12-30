@@ -1,7 +1,7 @@
 //! All paths used for game I/O pass through this module. Never resolve a
 //! caller-supplied path into the official installation, even for a status check.
 use crate::config::Game;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use std::{
     env,
@@ -237,7 +237,6 @@ pub struct Library {
     pub client: PathBuf,
     pub meta: PathBuf,
     pub archive: PathBuf,
-    expected: String,
 }
 
 pub fn internal(rel: &str) -> bool {
@@ -259,14 +258,14 @@ impl Library {
     pub fn from_base(base: &Path, game: Game) -> Result<Self> {
         Self::at(&base.join(game.id()), game)
     }
-    pub fn at(path: &Path, game: Game) -> Result<Self> {
+    pub fn at(path: &Path, _game: Game) -> Result<Self> {
         guard(path)?;
         ensure!(
             path.file_name().is_some(),
             "Выберите отдельную папку, а не корень диска"
         );
         for parent in path.ancestors().skip(1) {
-            let outer = parent.join(".fork-library");
+            let outer = parent.join(".launcher");
             guard(&outer)?;
             ensure!(
                 !outer.try_exists()?,
@@ -274,18 +273,22 @@ impl Library {
             );
         }
         let root = path.to_owned();
-        let marker = root.join(".fork-library");
-        guard(&marker)?;
-        let legacy = marker.try_exists()? && read_limited(&marker, 128)? == MARKER.as_bytes();
+        // Only old layouts with a nested client can use the legacy marker.
+        let exe = root.join("gta_sa.exe");
+        guard(&exe)?;
+        let legacy = if exe.is_file() {
+            false
+        } else {
+            let nested = root.join("client");
+            guard(&nested)?;
+            nested.is_dir()
+                && read_limited(&root.join(".fork-library"), 128)
+                    .is_ok_and(|v| v == MARKER.as_bytes())
+        };
         let client = if legacy {
             root.join("client")
         } else {
             root.clone()
-        };
-        let expected = if legacy {
-            MARKER.to_owned()
-        } else {
-            format!("arizona-fork-v2-{}", game.id())
         };
         let archive = root.join("archive");
         let meta = root.join(".launcher");
@@ -297,25 +300,22 @@ impl Library {
             client,
             meta,
             archive,
-            expected,
         };
-        lib.check_marker()?;
         Ok(lib)
     }
 
-    fn check_marker(&self) -> Result<()> {
-        let marker = self.root.join(".fork-library");
-        guard(&marker)?;
-        if self.root.try_exists()? {
-            if marker.try_exists()? {
-                ensure!(
-                    read_limited(&marker, 128)? == self.expected.as_bytes(),
-                    "Неверная метка каталога игры"
-                );
-            } else if fs::read_dir(&self.root)?.next().is_some() {
-                bail!("В папке уже есть посторонние данные. Выберите другую папку для установки.");
-            }
+    pub fn has_client(&self) -> Result<bool> {
+        Ok(self.file("gta_sa.exe")?.is_file())
+    }
+    // Guard only writes. A game launch never needs a marker or a repair journal.
+    fn check_destination(&self) -> Result<()> {
+        if !self.root.try_exists()? || self.has_client()? || self.meta.is_dir() {
+            return Ok(());
         }
+        ensure!(
+            fs::read_dir(&self.root)?.next().is_none(),
+            "Для установки выберите пустую папку или папку игры с gta_sa.exe."
+        );
         Ok(())
     }
 
@@ -326,12 +326,7 @@ impl Library {
         Ok(())
     }
     pub fn prepare(&self) -> Result<()> {
-        self.check_marker()?;
-        ensure_dir(&self.root)?;
-        let marker = self.root.join(".fork-library");
-        if !marker.try_exists()? {
-            write_atomic(&marker, self.expected.as_bytes())?;
-        }
+        self.check_destination()?;
         ensure_dir(&self.client)?;
         ensure_dir(&self.meta)?;
         Ok(())
@@ -345,8 +340,7 @@ impl Library {
     }
 
     pub fn managed(&self) -> Result<bool> {
-        self.check_marker()?;
-        Ok(self.root.join(".fork-library").try_exists()?)
+        Ok(self.meta.is_dir() || self.has_client()?)
     }
 
     pub fn lock(&self) -> Result<File> {
@@ -416,11 +410,28 @@ mod tests {
         let l = Library::at(&custom, Game::Arizona)?;
         l.prepare()?;
         assert_eq!(l.file("gta_sa.exe")?, custom.join("gta_sa.exe"));
-        assert!(Library::at(&custom, Game::Staging).is_err());
+        assert!(!custom.join(".fork-library").exists());
         assert!(Library::at(&custom.join("nested"), Game::Arizona).is_err());
         for path in [".Launcher/state.json", "ARCHIVE/test", ".fork-library"] {
             assert!(l.file(path).is_err());
         }
+        Ok(())
+    }
+    #[test]
+    fn copied_game_without_marker_or_index() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let root = d.path().join("arizona");
+        ensure_dir(&root.join("models"))?;
+        for name in ["gta_sa.exe", "custom.asi"] {
+            fs::write(root.join(name), b"sample")?;
+        }
+        let lib = Library::at(&root, Game::Arizona)?;
+        assert!(crate::library::State::load(&lib)?.installed);
+        assert!(lib.managed()?);
+        assert!(!root.join(".fork-library").exists());
+        lib.prepare()?;
+        assert!(crate::library::State::load(&lib)?.installed);
+        assert_eq!(fs::read(root.join("custom.asi"))?, b"sample");
         Ok(())
     }
     #[test]

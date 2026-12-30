@@ -36,6 +36,7 @@ const API_LIMIT: u64 = 8 * 1024 * 1024;
 #[derive(Clone)]
 pub struct Net {
     client: Client,
+    cdn: std::sync::Arc<std::sync::OnceLock<String>>,
 }
 
 fn github(s: &str) -> Result<()> {
@@ -104,7 +105,10 @@ impl Net {
                 }
             }))
             .build()?;
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            cdn: Default::default(),
+        })
     }
 
     fn get(&self, url: Url) -> Result<reqwest::blocking::RequestBuilder> {
@@ -304,7 +308,13 @@ impl Net {
         })
     }
 
-    pub fn cdn_indices(&self) -> String {
+    pub fn cdn_indices(&self) -> &str {
+        self.cdn.get().map(String::as_str).unwrap_or("0,0,0")
+    }
+    pub fn prepare_cdn(&self) {
+        let _ = self.cdn.set(self.probe_cdn());
+    }
+    fn probe_cdn(&self) -> String {
         std::thread::scope(|scope| {
             let handles = PING.map(|pair| {
                 scope.spawn(move || {

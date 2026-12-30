@@ -66,7 +66,6 @@ pub struct State {
     pub updated: u64,
     pub installed: bool,
     pub last_tx: String,
-    pub last_crash: u64,
 }
 
 impl State {
@@ -74,7 +73,10 @@ impl State {
         let path = lib.meta.join("state.json");
         paths::guard(&path)?;
         if !path.try_exists()? {
-            return Ok(Self::default());
+            return Ok(Self {
+                installed: lib.has_client()?,
+                ..Self::default()
+            });
         }
         let state: Self = serde_json::from_slice(&paths::read_limited(&path, 64 * 1024 * 1024)?)
             .context("Повреждён индекс установки. Файлы клиента оставлены на месте.")?;
@@ -322,7 +324,34 @@ impl Transaction {
         }
         paths::save_json(&journal, &self)?;
         next.last_tx = self.id.clone();
-        let result = self.apply(lib, job).and_then(|_| next.save(lib));
+        let result = self.apply(lib, job).and_then(|_| {
+            // Hashing happened during transfer. Confirm final files before committing the index.
+            if let Some(job) = job {
+                for (i, c) in self.changes.iter().enumerate() {
+                    if c.source.is_none() {
+                        continue;
+                    }
+                    let stamp = next
+                        .files
+                        .get(&c.target.to_lowercase())
+                        .context("Нет записи установки")?;
+                    let meta = fs::metadata(lib.file(&c.target)?)?;
+                    ensure!(
+                        meta.is_file() && meta.len() == stamp.size,
+                        "Неполная установка: {}",
+                        c.target
+                    );
+                    job.progress(
+                        "apply",
+                        "Проверка установки",
+                        (i + 1) as u64,
+                        self.changes.len() as u64,
+                        0,
+                    );
+                }
+            }
+            next.save(lib)
+        });
         if let Err(e) = result {
             self.undo(lib)
                 .context("Не удалось завершить откат. Повторите проверку игры.")?;

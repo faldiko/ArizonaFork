@@ -33,7 +33,6 @@ struct Arguments<'a> {
     cdn: &'a str,
     password: &'a str,
     state: &'a State,
-    crash: Option<bool>,
 }
 fn arguments(input: &Arguments<'_>, host: &str) -> Result<Vec<String>> {
     let Arguments {
@@ -44,7 +43,6 @@ fn arguments(input: &Arguments<'_>, host: &str) -> Result<Vec<String>> {
         cdn,
         password,
         state,
-        crash,
     } = input;
     p.validate()?;
     ensure!(valid_nick(&p.user_name), "Введите ник игрока");
@@ -83,8 +81,6 @@ fn arguments(input: &Arguments<'_>, host: &str) -> Result<Vec<String>> {
         ("-16bpp", az && p.old_resolution),
         ("-allow_hdr", az && p.hdr_resolution),
         ("-arizona", *game == Game::Arizona),
-        ("-after_crash", crash.is_some()),
-        ("-after_crash_azasi", *crash == Some(true)),
     ] {
         if on {
             args.push(flag.into());
@@ -124,7 +120,6 @@ pub fn start(
     server: &Server,
     install_id: &str,
     password: &str,
-    crash: Option<bool>,
 ) -> Result<Running> {
     server.validate()?;
     let game = engine.game;
@@ -136,8 +131,8 @@ pub fn start(
     let mut cmd = Command::new(&exe);
     cmd.current_dir(&engine.lib.client);
     {
-        engine.job.stage("connect", "Выбор сервера ресурсов");
-        let state = State::load(engine.lib)?;
+        // Optional mod flags must never block a custom client.
+        let state = State::load(engine.lib).unwrap_or_default();
         let cdn = engine.net.cdn_indices();
         let host = address(server)?;
         let args = arguments(
@@ -146,10 +141,9 @@ pub fn start(
                 profile: engine.profile,
                 server,
                 install_id,
-                cdn: &cdn,
+                cdn,
                 password,
                 state: &state,
-                crash,
             },
             &host,
         )?;
@@ -191,7 +185,6 @@ mod tests {
                     cdn: "0,1,1",
                     password: "secret",
                     state: &state,
-                    crash: None,
                 },
                 "example.com",
             )

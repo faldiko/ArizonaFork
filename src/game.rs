@@ -16,7 +16,6 @@ pub enum Mode {
     Check,  // No changes to the game
     Sync,   // Incremental update
     Repair, // Re-hash official files, preserve mods and personal settings
-    Clean,  // Automatic cleanup, preserve registered mods
     Reset,  // Clean client, archive all other files and detach mods
 }
 
@@ -50,18 +49,6 @@ pub struct Engine<'a> {
     pub net: &'a Net,
     pub job: &'a Job,
     pub workers: u8,
-}
-
-fn keep_personal(path: &str) -> bool {
-    let path = path.to_lowercase();
-    let dirs = [
-        "azvoice/sound_storage/",
-        "cef/cache/",
-        "moonloader/config/",
-        "moonloader/resources/",
-    ];
-    dirs.iter().any(|d| path.starts_with(d))
-        || matches!(path.as_str(), "azvoice/config.json" | "mods/mods.img")
 }
 
 fn enumerate(dir: &Path, rel: &str, depth: u32, job: &Job, out: &mut Vec<String>) -> Result<()> {
@@ -193,7 +180,7 @@ impl Engine<'_> {
                 }
             }
             let mut candidates = Vec::new();
-            if matches!(mode, Mode::Clean | Mode::Reset) {
+            if mode == Mode::Reset {
                 enumerate(&self.lib.client, "", 0, self.job, &mut candidates)?;
             } else {
                 for dir in &m.pure_dirs {
@@ -207,7 +194,7 @@ impl Engine<'_> {
                 }
             }
             for p in candidates {
-                if seen.contains(&p.to_lowercase()) || mode == Mode::Clean && keep_personal(&p) {
+                if seen.contains(&p.to_lowercase()) {
                     continue;
                 }
                 plan.removed.insert(p);
@@ -307,37 +294,6 @@ impl Engine<'_> {
     }
 }
 
-pub fn crash_info(lib: &Library, state: &State) -> Result<Option<(u64, bool)>> {
-    let p = lib.file("crashlog/last_crash.json")?;
-    if !p.is_file() {
-        return Ok(None);
-    }
-    let time = fs::metadata(&p)?
-        .modified()?
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    if time <= state.last_crash {
-        return Ok(None);
-    }
-    let json: serde_json::Value = serde_json::from_slice(&paths::read_limited(&p, 1024 * 1024)?)?;
-    let Some(s) = json["playtime"].as_str() else {
-        return Ok(None);
-    };
-    let fields = s
-        .split(':')
-        .map(|s| s.parse::<u64>())
-        .collect::<Result<Vec<_>, _>>()?;
-    if let [h, m, s] = fields.as_slice()
-        && *h == 0
-        && *m < 5
-        && *s < 60
-    {
-        return Ok(Some((time, json["module_name"] == "arizona.asi")));
-    }
-    Ok(None)
-}
-
 pub fn installed_exe(lib: &Library, game: Game) -> Result<std::path::PathBuf> {
     let p = lib.file(game.executable())?;
     ensure!(p.is_file(), "Клиент ещё не установлен");
@@ -407,7 +363,7 @@ mod tests {
         assert_eq!(fs::read(&exe)?, b"sample");
         fs::write(lib.file("custom.txt")?, "keep")?;
         assert_eq!(e.execute(&m, Mode::Sync)?.archived, 0);
-        assert_eq!(e.execute(&m, Mode::Clean)?.archived, 1);
+        assert_eq!(e.execute(&m, Mode::Reset)?.archived, 1);
         assert!(!lib.file("custom.txt")?.exists());
         let state = State::load(&lib)?;
         assert_eq!(

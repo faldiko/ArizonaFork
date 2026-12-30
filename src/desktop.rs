@@ -194,9 +194,7 @@ impl App {
                 let mut next = self.cfg.clone();
                 if action == "pick" {
                     let Some(dir) = rfd::FileDialog::new()
-                        .set_title(
-                            "Выберите пустую папку или папку установленной игры Arizona Fork",
-                        )
+                        .set_title("Выберите пустую папку или готовую сборку Arizona RP")
                         .set_parent(win)
                         .pick_folder()
                     else {
@@ -244,11 +242,6 @@ impl App {
                 self.cfg.save(&self.home)?;
             }
             "job" => self.operate(v)?,
-            "decision" => {
-                if let Some(c) = &self.active {
-                    c.choose(v["choice"].as_str().unwrap_or("cancel"));
-                }
-            }
             "pause" => {
                 if let Some(c) = &self.active {
                     c.pause(v["value"] == true);
@@ -387,10 +380,15 @@ pub fn run() -> Result<()> {
         .with_url("azfork://localhost/")
         .build(&win)
         .context("Не удалось запустить Microsoft Edge WebView2")?;
+    let net = Net::new()?;
+    if !testing {
+        let probe = net.clone();
+        thread::spawn(move || probe.prepare_cdn());
+    }
     let mut app = App {
         home,
         cfg,
-        net: Net::new()?,
+        net,
         proxy,
         servers: Arc::new(json!({})),
         active: None,

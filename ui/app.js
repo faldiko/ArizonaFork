@@ -27,7 +27,7 @@ const bytes=n=>n>=1073741824?`${(n/1073741824).toFixed(2)} ГиБ`:n>=1048576?`$
 const names={arizona:'Arizona',arizona_staging:'Arizona · Тест',arizonav:'Arizona V'};
 const source={arizona:['arizona-rp.com','arizona_rpcom','arizonastaterp','arizona-games'],arizonav:['arizona-v.com','arizona_v','arizona_v','arizona']};
 const titleMap={home:['Главная','home'],mods:['Моды','box'],settings:['Настройки','settings']};
-let cfg,prefs,game,p,page='home',job='',status=null,progress=null,failure='',paused=false,crashed=false,playing=false;
+let cfg,prefs,game,p,page='home',job='',status=null,progress=null,failure='',paused=false,playing=false;
 let servers={},theme={},mods=null,modsGame='',cached={},seen=0,timer,pendingConfirm,queuedCheck=false;
 const base=()=>game==='arizona_staging'?'arizona':game;
 const rows=()=>servers[game]||[];
@@ -111,7 +111,7 @@ function renderFooter(){
   disabled=['apply','launch','drivers'].includes(phase);label=disabled?'Подождите':'Отменить';buttonIcon=disabled?'refresh':'close';
  }else if(failure){control='alert';top='Требуется внимание';sub=failure;label='Повторить';buttonIcon='refresh'}
  else if(status?.installed){
-  {control='check';top='Готово к игре';sub='Проверка обновлений при запуске';percent=100;label='Играть';buttonIcon='play'}
+  {control='check';top='Готово к игре';sub='Запуск без проверки файлов';percent=100;label='Играть';buttonIcon='play'}
  }else if(!status){top='Подключение';disabled=true;label='Загрузка';buttonIcon='refresh'}
  const pause=phase==='download'&&!!job&&!playing;
  const root=$('progress');
@@ -146,7 +146,6 @@ const options=[
  ['hdrResolution','Поддержка HDR','Для мониторов с HDR.','arizona'],
  ['grass','Дополнительная растительность','Более детальная трава и листва.','arizona'],
  ['newGraphics','Новые текстуры','Заменяет модели деревьев и оружия.','arizona'],
- ['autoClean','Автоочистка','Перед запуском перемещает лишние файлы в архив.'],
  ['preload','Предзагрузка','Заранее подгружает игровые модели.'],
  ['windowed','Запуск в окне','Отключает масштабирование во весь экран.'],
  ['authCef','Новая авторизация','Использовать обновлённый интерфейс входа.','arizona'],
@@ -229,11 +228,6 @@ function modList(){
   return `<article class="mod">${image(m.image)}<div class="info"><small>${top?'★ Топ месяца · ':''}${esc(m.author)} · v${esc(m.version)}</small><h3>${esc(m.title)}</h3><p>${esc(m.shortDescription)}</p><div class="row">${button('modInfo','Подробнее','','soft',`data-id="${id}"`)}${old?button('modRemove','Удалить','','soft warn',`data-id="${id}"`):''}${!old||String(m.version)!==old.version?button('modInstall',old?'Обновить':'Установить','','primary',`data-id="${id}"`):''}</div></div></article>`;
  }).join('')}</div>`:`<div class="empty">${mods?mods.mods.length?'Ничего не найдено':'В каталоге пока нет модов':'Загрузка каталога…'}</div>`;
 }
-function updateChoice(info){
- const text=info.bytes?('К загрузке '+bytes(info.bytes)+'. '):'';
- modal('Доступно обновление',`<p>${esc(text)}Можно установить обновление сейчас или запустить текущую версию. Сервер может потребовать новую версию клиента.</p>`,
-    button('skipUpdate','Играть без обновления')+button('acceptUpdate','Обновить и играть','','primary'),true);
-}
 function primary(){
  if(job){send('cancel');paused=false;toast('Отменяем операцию…',1600);return}
  if(failure||!status){start('check');return}
@@ -244,14 +238,10 @@ function primary(){
 
  if(!p.userName){nickBox();return}
  if(!current()?.maxplayers){serverBox();return}
- const play=repairCrash=>{
   if(game==='arizona_staging'){
-   confirmBox('Тестовый сервер','<p>Пароль сервера, если он задан. Он передаётся клиенту при запуске и не сохраняется. Не вводите пароль аккаунта.</p><input id="testPassword" type="password" maxlength="96" autocomplete="off" placeholder="Необязательно">','Играть',()=>{const password=$('testPassword').value;$('testPassword').value='';start('play',{repairCrash,password})});
+   confirmBox('Тестовый сервер','<p>Пароль сервера, если он задан. Он передаётся клиенту при запуске и не сохраняется. Не вводите пароль аккаунта.</p><input id="testPassword" type="password" maxlength="96" autocomplete="off" placeholder="Необязательно">','Играть',()=>{const password=$('testPassword').value;$('testPassword').value='';start('play',{password})});
   }
-  else start("play",{repairCrash});
- };
- if(crashed){modal("Предыдущий запуск завершился ошибкой","<p>Проверить файлы перед запуском?</p>",button("ignoreCrash","Пропустить")+button("fixCrash","Проверить и играть","","primary"));pendingConfirm=play}
- else play(false);
+  else start("play");
 }
 
 
@@ -269,13 +259,11 @@ function action(b){
   case 'project':changeGame(k);break;
   case 'page':page=k;$('content').scrollTop=0;render();break;
   case 'primary':primary();break;
-  case 'skipUpdate':case 'acceptUpdate':$('dialog').onclose=null;$('dialog').close();send('decision',{choice:a==='skipUpdate'?'skip':'update'});break;
   case 'explain':error(failure);break;
   case 'pause':paused=!paused;send('pause',{value:paused});renderFooter();break;
   case 'check':if(!isActive())start('check');break;
   case 'dismiss':$('dialog').close();break;
   case 'confirm':$('dialog').close();pendingConfirm?.();break;
-  case 'ignoreCrash':case 'fixCrash':$('dialog').close();pendingConfirm(a==='fixCrash');break;
   case 'nick':nickBox();break;
   case 'useNick':$('nick').value=b.dataset.name;saveNick();break;
   case 'dropNick':prefs.nicknames=prefs.nicknames.filter(n=>n!==b.dataset.name);if(p.userName===b.dataset.name)p.userName='';saving();renderHeader();nickBox();break;
@@ -348,11 +336,11 @@ function testReady(){
   r.stable=bar===$('progress').querySelector('.bar i')&&$('progress').textContent.includes('Сверка с диском');
   job='';progress=null;status=before;renderFooter();
   status={...before,installed:true,missing:0,obsolete:0};renderFooter();
-  r.ready=$('progress').querySelector('small').textContent==='Проверка обновлений при запуске';
+  r.ready=$('progress').querySelector('small').textContent==='Запуск без проверки файлов';
   status={...before,installed:true,missing:1,missingBytes:123};renderFooter();
-  updateChoice({bytes:123});r.update=localOnly&&$('play').textContent==='Играть'&&!!$('dialog').querySelector('[data-act=skipUpdate]')&&!!$('dialog').querySelector('[data-act=acceptUpdate]');$('dialog').close();
+  r.directPlay=localOnly&&$('play').textContent==='Играть'&&!$('dialog').open;
   status=before;renderFooter();
-  r.ok=r.ready&&r.update&&r.resume&&r.stable&&r.alt&&r.nav===3&&r.options===12&&r.serversInList>0&&r.installPrompt;
+  r.ok=r.ready&&r.directPlay&&r.resume&&r.stable&&r.alt&&r.nav===3&&r.options===11&&r.serversInList>0&&r.installPrompt;
  }catch(e){r.ok=false;r.error=String(e)}
  if(cfg.gallery){gallery(r);return}
  send('selfTest',{result:r});
@@ -378,7 +366,7 @@ window.receive=m=>{
  if(m.event==='settings'){
   const first=!cfg;
   cfg=m;prefs=m.prefs;game=prefs.active;p=prefs.profiles[game];seen=m.seen;
-  failure='';status=null;crashed=false;selectDefault();render();start("check");
+  failure='';status=null;selectDefault();render();start("check");
   if(first&&!cfg.testing){
    setInterval(()=>{if(!playing&&!job)send('fetch',{key:'servers'})},60000);
   }
@@ -391,19 +379,15 @@ window.receive=m=>{
   }else if(m.key==='servers'){$('online').textContent='Серверы временно недоступны'}
   testReady();
  }else if(m.event==='startup'){cfg.startup=m.value}
- else if(m.event==='updateChoice'){
-   updateChoice(m);
-   $('dialog').onclose=()=>{$('dialog').onclose=null;send('decision',{choice:'cancel'})};
- }
  else if(m.event==='progress'){progress=m;renderFooter()}
- else if(m.event==='playing'){playing=true;status=m.report;renderFooter()}
+ else if(m.event==='playing'){playing=true;renderFooter()}
  else if(m.event==='finished'){
   job='';playing=false;paused=false;progress=null;
   if(m.cancelled){toast('Операция остановлена. Загруженные части сохранены.');if(m.action!=="check")queuedCheck=true;else if(!status)failure="Проверка отменена"}
   else if(m.error){if(m.action==='check'||!status)failure=m.error;else error(m.error);if(cfg.testing)send("selfTest",{result:{ok:false,error:m.error}})}
   else{
    if(m.value.preview){status=m.value.preview;renderFooter();primary();return}
-   if(m.value.report){status=m.value.report;crashed=!!m.value.crashed}
+   if(m.value.report){status=m.value.report}
    if(m.value.mods&&status){status.mods=m.value.mods;queuedCheck=true}
    if(m.action!=='check'&&m.action!=='play')toast(({install:'Игра установлена',update:'Файлы обновлены',modInstall:'Мод установлен',modRemove:'Мод удалён',drivers:'Установка завершена'})[m.action]||`Проверка завершена. Заменено файлов — ${m.value.report?.changed||0}`);
   }

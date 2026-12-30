@@ -10,37 +10,12 @@ use std::{
 
 #[derive(Default)]
 pub struct Control {
-    decision: std::sync::atomic::AtomicU8,
     cancel: AtomicBool,
     limit: std::sync::atomic::AtomicU32,
     gate: Mutex<Option<Instant>>,
     paused: AtomicBool,
 }
 impl Control {
-    pub fn choose(&self, choice: &str) {
-        self.decision.store(
-            match choice {
-                "update" => 1,
-                "skip" => 2,
-                _ => 3,
-            },
-            Ordering::Release,
-        );
-    }
-    pub fn wait_choice(&self) -> Result<bool> {
-        loop {
-            self.checkpoint()?;
-            match self.decision.load(Ordering::Acquire) {
-                1 => return Ok(true),
-                2 => return Ok(false),
-                3 => {
-                    self.cancel();
-                    bail!("Отменено")
-                }
-                _ => std::thread::sleep(Duration::from_millis(80)),
-            }
-        }
-    }
     pub fn set_limit(&self, mbps: u32) {
         self.limit.store(mbps, Ordering::Relaxed);
     }
