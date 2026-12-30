@@ -18,7 +18,7 @@ try {
         Copy-Item -LiteralPath $dll -Destination $Destination -Force
     }
     if (!(Test-Path -LiteralPath (Join-Path $Destination 'launcher.json'))) {
-        Copy-Item -LiteralPath 'launcher.json' -Destination $Destination
+        Copy-Item -LiteralPath '1. MLS/launcher.json' -Destination $Destination
     }
     Copy-Item -LiteralPath $exe -Destination (Join-Path $Destination 'Arizona Fork.exe') -Force
 } finally {

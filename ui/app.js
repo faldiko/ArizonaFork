@@ -384,7 +384,7 @@ window.receive=m=>{
   }
  }else if(m.event==='data'){
   cached[m.key]=m.cached;
-  if(m.key==='mods'){if(m.game!==game)return;mods=m.data||{mods:[]};modsGame=game;renderHome();if(mods.fallback)toast('GitHub недоступен. Используется локальный launcher.json');if(page==='mods')modList();if(m.cached)toast(m.error);return}
+  if(m.key==='mods'){if(m.game!==game)return;if(!m.data&&mods&&modsGame===game){toast(m.error);return}mods=m.data||{mods:[]};modsGame=game;renderHome();if(mods.fallback)toast('GitHub недоступен. Используется локальный launcher.json');if(page==='mods')modList();if(m.cached)toast(m.error);return}
   if(m.data){
    if(m.key==='servers'){servers=m.data;selectDefault();if($('dialog').open&&$('serverlist'))serverList();renderHome();renderFooter()}
    if(m.key==='theme'){theme=m.data;themeArt()}

@@ -399,9 +399,19 @@ pub fn run() -> Result<()> {
             win.set_minimized(true);
         }
     }
+    // Native deadline also works while WebView2 is minimized.
+    let interval = std::time::Duration::from_secs(3600);
+    let mut next_catalog = std::time::Instant::now() + interval;
     events.run(move |event, _, flow| {
         let _keep_alive = (&lock, &context);
-        *flow = ControlFlow::Wait;
+        let now = std::time::Instant::now();
+        if now >= next_catalog {
+            next_catalog = now + interval;
+            if !app.testing && !app.closing {
+                app.feed("mods");
+            }
+        }
+        *flow = ControlFlow::WaitUntil(next_catalog);
         match event {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
@@ -423,7 +433,7 @@ pub fn run() -> Result<()> {
                         v["game"].as_str().unwrap_or("")
                     );
                     app.pending.remove(&name);
-                    if v["key"] == "mods" {
+                    if v["key"] == "mods" && !v["data"].is_null() {
                         app.socials = v["data"]["socials"]
                             .as_array()
                             .into_iter()

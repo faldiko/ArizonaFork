@@ -28,12 +28,11 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: ./scripts/prepare-version.ps1 -Before "$env:BEFORE"
 
-      - name: Prepare Rust and launcher configuration
+      - name: Prepare Rust
         shell: pwsh
         run: |
           rustup default stable-x86_64-pc-windows-msvc
           if ($LASTEXITCODE) { exit 1 }
-          Copy-Item -LiteralPath '1. MLS/launcher.json' -Destination './launcher.json' -Force
 
       - name: Test and build release
         shell: pwsh

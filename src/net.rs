@@ -243,7 +243,7 @@ impl Net {
         let mut v: Value = if path.try_exists()? {
             serde_json::from_slice(&paths::read_limited(&path, API_LIMIT)?)?
         } else {
-            serde_json::from_str(include_str!("../launcher.json"))?
+            serde_json::from_str(include_str!("../1. MLS/launcher.json"))?
         };
         if let Some(url) = v["github"].as_str().filter(|s| !s.is_empty()) {
             github(url)?;
