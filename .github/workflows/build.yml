@@ -74,9 +74,6 @@ jobs:
             echo "Release $TAG already exists"
             exit 0
           fi
-          cd dist
-          test -s "Arizona Fork.exe"
-          archive="ArizonaFork-$TAG-Windows-x64.zip"
-          zip -q "../$archive" "Arizona Fork.exe"
-          cd ..
-          gh release create "$TAG" "$archive" --target "$GITHUB_SHA" --title "Arizona Fork $TAG" --generate-notes
+          test -s "dist/Arizona Fork.exe"
+          cp "dist/Arizona Fork.exe" ArizonaFork.exe
+          gh release create "$TAG" ArizonaFork.exe --target "$GITHUB_SHA" --title "Arizona Fork $TAG" --generate-notes

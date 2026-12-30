@@ -204,7 +204,7 @@ impl Settings {
                 raw["prefs"]["limitMbps"] = 0.into();
                 raw["prefs"]["parallel"] = 12.into();
             }
-            if raw.get("gameFolders").is_none() {
+            if raw["gameFolders"].is_null() {
                 let mut folders = BTreeMap::new();
                 for game in Game::ALL {
                     let base = raw["locations"][game.id()]
@@ -244,14 +244,63 @@ impl Settings {
         if let Some(dir) = self.locations.get(&game) {
             return Library::at(dir, game);
         }
-        let exe = std::env::current_exe()?;
-        Library::from_base(exe.parent().context("Нет папки лаунчера")?, game)
+        Library::from_base(&paths::launcher_dir()?, game)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn migrate_old_settings() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let root = home.path().join("Arizona Fork Games").join("arizona");
+        std::fs::create_dir_all(root.join("client"))?;
+        std::fs::write(root.join(".fork-library"), "arizona-fork-library-v1")?;
+        let mut raw = serde_json::to_value(Settings::default())?;
+        raw.as_object_mut().unwrap().remove("gameFolders");
+        raw["locations"] = serde_json::json!({"arizona":home.path()});
+        for value in [
+            None,
+            Some(serde_json::Value::Null),
+            Some(serde_json::json!({})),
+        ] {
+            if let Some(v) = value {
+                raw["gameFolders"] = v;
+            }
+            paths::save_json(&home.path().join("settings.json"), &raw)?;
+            let cfg = Settings::load(home.path())?;
+            if raw["gameFolders"].is_null() {
+                assert_eq!(
+                    cfg.library(home.path(), Game::Arizona)?.client,
+                    root.join("client")
+                );
+            } else {
+                assert!(cfg.locations.is_empty());
+            }
+        }
+        Ok(())
+    }
+    #[test]
+    fn separate_launcher_folders() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let a = home.path().join("A");
+        let b = home.path().join("B");
+        let custom = home.path().join("Games");
+        let ca = paths::config_dir(&a)?;
+        let cb = paths::config_dir(&b)?;
+        let mut cfg = Settings::load(&ca)?;
+        cfg.locations.insert(Game::Arizona, custom.clone());
+        cfg.save(&ca)?;
+        assert!(Settings::load(&cb)?.locations.is_empty());
+        assert!(b.join("config/settings.json").is_file());
+        let lib = Library::from_base(&b, Game::Arizona)?;
+        lib.create_default_dir()?;
+        assert!(b.join("arizona").is_dir());
+        assert_eq!(std::fs::read_dir(&lib.root)?.count(), 0);
+        assert_eq!(Settings::load(&ca)?.locations[&Game::Arizona], custom);
+        Ok(())
+    }
     #[test]
     fn custom_folder_survives_reload() -> Result<()> {
         let home = tempfile::tempdir()?;

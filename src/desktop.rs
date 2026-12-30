@@ -47,7 +47,12 @@ struct App {
 impl App {
     fn snapshot(&self) -> Value {
         let game = self.cfg.prefs.active;
-        let lib = self.cfg.library(&self.home, game);
+        let lib = self.cfg.library(&self.home, game).and_then(|lib| {
+            if !self.testing && !self.cfg.locations.contains_key(&game) {
+                lib.create_default_dir()?;
+            }
+            Ok(lib)
+        });
         let (path, available, error) = match lib {
             Ok(lib) => (
                 lib.client.display().to_string(),

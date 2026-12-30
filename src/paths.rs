@@ -192,11 +192,20 @@ pub fn save_json<T: Serialize>(path: &Path, data: &T) -> Result<()> {
     write_atomic(path, &serde_json::to_vec_pretty(data)?)
 }
 
-pub fn app_dir() -> Result<PathBuf> {
-    let home = PathBuf::from(env::var_os("LOCALAPPDATA").context("Не задан LOCALAPPDATA")?)
-        .join("Arizona Fork");
-    ensure_dir(&home)?;
+pub fn launcher_dir() -> Result<PathBuf> {
+    Ok(env::current_exe()?
+        .parent()
+        .context("Нет папки лаунчера")?
+        .to_owned())
+}
+pub fn config_dir(base: &Path) -> Result<PathBuf> {
+    let home = base.join("config");
+    ensure_dir(&home)
+        .context("Не удалось создать config рядом с лаунчером. Проверьте права на запись.")?;
     Ok(home)
+}
+pub fn app_dir() -> Result<PathBuf> {
+    config_dir(&launcher_dir()?)
 }
 
 pub fn free_space(path: &Path) -> Result<u64> {
@@ -310,6 +319,12 @@ impl Library {
         Ok(())
     }
 
+    pub fn create_default_dir(&self) -> Result<()> {
+        if !self.root.try_exists()? {
+            ensure_dir(&self.root)?;
+        }
+        Ok(())
+    }
     pub fn prepare(&self) -> Result<()> {
         self.check_marker()?;
         ensure_dir(&self.root)?;
