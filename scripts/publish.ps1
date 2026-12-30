@@ -25,6 +25,10 @@ Invoke-ProjectGit add -A -- .
 & $gitExe diff --cached --quiet --exit-code
 if ($LASTEXITCODE -eq 1) {Invoke-ProjectGit commit -m $message}
 elseif ($LASTEXITCODE -ne 0) {throw 'Cannot inspect staged changes.'}
+Invoke-ProjectGit fetch origin main
+& $gitExe merge-base --is-ancestor origin/main HEAD
+if ($LASTEXITCODE -eq 1) {
+    Invoke-ProjectGit merge --ff-only origin/main
+} elseif ($LASTEXITCODE -ne 0) {throw 'Cannot check remote history.'}
 Invoke-ProjectGit push -u origin main
 Write-Host 'Published to github.com/faldiko/ArizonaFork' -ForegroundColor Green
-
