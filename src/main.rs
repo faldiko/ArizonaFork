@@ -1,4 +1,5 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
+mod art;
 mod builds;
 mod config;
 mod desktop;
@@ -11,6 +12,7 @@ mod manifest;
 mod mods;
 mod net;
 mod paths;
+mod ping;
 mod plugins;
 mod update;
 mod windows;

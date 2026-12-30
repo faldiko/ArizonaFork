@@ -47,6 +47,7 @@ function imgUrl(raw){
    const u=new URL(String(raw),'https://rod-pc.react-group.tech/');
    if(u.protocol==='http:')u.protocol='https:';
    if(u.protocol!=='https:'||!/(^|\.)((react-group\.tech)|(az-ins\.com)|(rod-ins\.com)|(azresources\.cloud)|(azgames-cdn\.ru)|(arizona-five\.com))$/.test(u.hostname))return '';
+   if(/(^|\.)((react-group\.tech)|(az-ins\.com)|(rod-ins\.com)|(azresources\.cloud)|(azgames-cdn\.ru))$/.test(u.hostname))return '/art?url='+encodeURIComponent(u.href);
    return u.href;
  }catch{return ''}
 }
@@ -116,7 +117,26 @@ function renderHome(){
 }
 function plural(n,a,b,c){return n%100>=11&&n%100<=14?c:n%10===1?a:n%10>=2&&n%10<=4?b:c}
 function avatar(s){return `<span class="avatar">${esc(s.number)}${image(s.icon)}</span>`}
-function serverText(s){return `<span class="servertext"><b>${esc(s.name)}</b><small>${s.maxplayers?`<i class="dot"></i>${fmt(s.online)} / ${fmt(s.maxplayers)}${s.queue>0?' · очередь '+fmt(s.queue):''}`:'Недоступен'}</small></span>`}
+const latency=new Map();
+let lastPing=0,lastListPing=0;
+function pingServers(all=false,force=false){
+ if(!cfg||cfg.testing||document.hidden||playing||!rows().length)return;
+ const now=Date.now();
+ if(!force&&now-(all?lastListPing:lastPing)<15000)return;
+ if(all)lastListPing=now;
+ lastPing=now;
+ send('ping',{all});
+}
+function pingMs(s){
+ const item=latency.get(s.ip);
+ return item&&Date.now()-item.at<90000?item.ms:null;
+}
+function pingLabel(s){
+ const ms=pingMs(s);
+ const tone=ms==null?'unknown':ms<80?'good':ms<150?'fair':'slow';
+ return `<span class="latency ${tone}" title="Пинг до сервера (ICMP)">${ms==null?'—':ms===0?'&lt;1':ms} мс</span>`;
+}
+function serverText(s){return `<span class="servertext"><b>${esc(s.name)}</b><small>${s.maxplayers?`<i class="dot"></i>${fmt(s.online)} / ${fmt(s.maxplayers)}${s.queue>0?' · очередь '+fmt(s.queue):''}${pingLabel(s)}`:'Недоступен'}</small></span>`}
 const motionAllowed=()=>!matchMedia('(prefers-reduced-motion: reduce)').matches;
 function reveal(el, distance=12, delay=0){
  if(!el||!motionAllowed())return;
@@ -241,7 +261,8 @@ function saveNick(){
 }
 let serverOnlyFav=false,sortBy='recommended';
 function serverBox(){
- modal('Выбор сервера',`<div class="row"><input id="findServer" class="fill" placeholder="Название или номер" spellcheck="false">${button('favoriteOnly','Избранное','star',`tab ${serverOnlyFav?'current':''}`)}<select id="sort"><option value="recommended">Рекомендации</option><option value="number">По номеру</option><option value="online">По онлайну</option></select>${button('reloadServers','','refresh','square','title="Обновить"')}</div><div class="serverlist" id="serverlist"></div>`, '',true);
+ pingServers(true);
+ modal('Выбор сервера',`<div class="row"><input id="findServer" class="fill" placeholder="Название или номер" spellcheck="false">${button('favoriteOnly','Избранное','star',`tab ${serverOnlyFav?'current':''}`)}<select id="sort"><option value="recommended">Рекомендации</option><option value="number">По номеру</option><option value="online">По онлайну</option><option value="ping">По пингу</option></select>${button('reloadServers','','refresh','square','title="Обновить"')}</div><div class="serverlist" id="serverlist"></div>`, '',true);
  $('findServer').oninput=serverList;
  $('sort').value=sortBy;
  $('sort').onchange=()=>{sortBy=$('sort').value;serverList()};
@@ -251,6 +272,7 @@ function serverList(){
  const q=$('findServer').value.trim().toLowerCase().replace('#','');
  let array=rows().filter(s=>(!serverOnlyFav||p.favorites.includes(s.number))&&(s.name.toLowerCase().includes(q)||String(s.number)===q));
  if(sortBy==='number')array.sort((a,b)=>a.number-b.number);
+ else if(sortBy==='ping')array.sort((a,b)=>(pingMs(a)??Infinity)-(pingMs(b)??Infinity));
  else if(sortBy==='online')array.sort((a,b)=>b.online-a.online);
  else array.sort((a,b)=>Number(p.favorites.includes(b.number))-Number(p.favorites.includes(a.number)));
  $('serverlist').innerHTML=array.map(s=>{
@@ -333,10 +355,10 @@ function action(b){
   case 'dropNick':prefs.nicknames=prefs.nicknames.filter(n=>n!==b.dataset.name);if(p.userName===b.dataset.name)p.userName='';saving();renderHeader();nickBox();break;
   case 'saveNick':saveNick();break;
   case 'servers':serverBox();break;
-  case 'server':p.server=id;saving();$('dialog').close();renderFooter();break;
+  case 'server':p.server=id;saving();pingServers(false,true);$('dialog').close();renderFooter();break;
   case 'favorite':p.favorites=p.favorites.includes(id)?p.favorites.filter(x=>x!==id):[...p.favorites,id];saving();serverList();break;
   case 'favoriteOnly':serverOnlyFav=!serverOnlyFav;b.classList.toggle('current',serverOnlyFav);serverList();break;
-  case 'reloadServers':send('fetch',{key:'servers'});break;
+  case 'reloadServers':lastListPing=0;send('fetch',{key:'servers'});break;
   case 'repair':
    if(!status?.installed){toast('Установите игру, чтобы выполнить восстановление');break}
    modal('Восстановление игры','<p>Проверка сверит контрольные суммы и заменит повреждённые файлы. Установленные моды и пользовательские настройки сохранятся.</p><p>Чистая установка восстановит стандартные файлы и переместит моды и лишние файлы в архив.</p>',
@@ -369,7 +391,7 @@ $('dialog').addEventListener('close',()=>{
   suggestUpdate();
  },300)
 });
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(cfg)renderFooter();suggestUpdate()}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(cfg){renderFooter();pingServers(!!($('dialog').open&&$('serverlist')))}suggestUpdate()}});
 $('head').onmousedown=e=>{if(!e.target.closest('button')&&e.button===0)send('drag')};
 $('head').ondblclick=e=>{if(!e.target.closest('button'))send('maximize')};
 document.addEventListener('change',e=>{
@@ -449,11 +471,14 @@ window.receive=m=>{
   cfg=m;prefs=m.prefs;game=prefs.active;p=prefs.profiles[game];seen=m.seen;
   failure='';status=null;selectDefault();render();start("check");
   if(first&&!cfg.testing){
-   setInterval(()=>{if(!playing&&!gameRunning&&!job)send('fetch',{key:'servers'})},60000);
+   setInterval(()=>{if(!document.hidden&&!playing&&!gameRunning&&!job)send('fetch',{key:'servers'})},60000);
   }
  }else if(m.event==='builds'){
   cfg.builds=m.builds;renderBuildBar();if(page==='settings')renderSettings();
   if($('dialog').open)buildsBox();
+ }else if(m.event==='pings'){
+  for(const item of m.items)latency.set(item.host,{ms:item.ms,at:Date.now()});
+  if(m.game===game){renderFooter();if($('dialog').open&&$('serverlist'))serverList()}
  }else if(m.event==='localMods'){
   if(!status||status.indexRequest!==m.requestId)return;
   status.mods=m.items||[];
@@ -470,7 +495,7 @@ window.receive=m=>{
   cached[m.key]=m.cached;
   if(m.key==='mods'){if(m.game!==game)return;if(!m.data&&mods&&modsGame===game){toast(m.error);return}mods=m.data||{mods:[]};modsGame=game;renderHome();if(page==='mods')modList();if(m.cached)toast(m.data?'GitHub недоступен. Показан последний сохранённый каталог.':m.error);return}
   if(m.data){
-   if(m.key==='servers'){servers=m.data;selectDefault();if($('dialog').open&&$('serverlist'))serverList();renderHome();renderFooter()}
+   if(m.key==='servers'){servers=m.data;selectDefault();pingServers(!!($('dialog').open&&$('serverlist')));if($('dialog').open&&$('serverlist'))serverList();renderHome();renderFooter()}
    if(m.key==='theme'){theme=m.data;themeArt()}
   }else if(m.key==='servers'){$('online').textContent='Серверы временно недоступны'}
   testReady();

@@ -32,8 +32,64 @@ enum Message {
 }
 type Proxy = EventLoopProxy<Message>;
 
-fn send(view: &WebView, v: &Value) {
-    let _ = view.evaluate_script(&format!("window.receive?.({v})"));
+struct Surface {
+    view: WebView,
+    sleeping: std::cell::Cell<bool>,
+    waiting: std::cell::RefCell<Vec<Value>>,
+}
+impl Surface {
+    fn awake(&self, visible: bool) {
+        use webview2_com::{
+            Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler,
+        };
+        use win_api::core::Interface;
+        use wry::{MemoryUsageLevel, WebViewExtWindows};
+        if self.sleeping.get() != visible {
+            return;
+        }
+        self.sleeping.set(!visible);
+        // SAFETY: all controller and COM operations run on the window's UI thread.
+        unsafe {
+            let core = self.view.webview().cast::<ICoreWebView2_3>();
+            if visible {
+                if let Ok(core) = core {
+                    let _ = core.Resume();
+                }
+                let _ = self.view.set_memory_usage_level(MemoryUsageLevel::Normal);
+                let _ = self.view.set_visible(true);
+            } else {
+                let _ = self.view.set_visible(false);
+                let _ = self.view.set_memory_usage_level(MemoryUsageLevel::Low);
+                if let Ok(core) = core {
+                    let _ = core
+                        .TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(()))));
+                }
+            }
+        }
+        if visible {
+            for event in self.waiting.take() {
+                send(self, &event)
+            }
+        }
+    }
+}
+fn send(surface: &Surface, v: &Value) {
+    if surface.sleeping.get() {
+        let mut pending = surface.waiting.borrow_mut();
+        if matches!(
+            v["event"].as_str(),
+            Some(
+                "progress" | "data" | "pings" | "gameRunning" | "updateProgress" | "updateChecked"
+            )
+        ) {
+            pending.retain(|p| p["event"] != v["event"] || p["key"] != v["key"]);
+        }
+        pending.push(v.clone());
+    } else {
+        let _ = surface
+            .view
+            .evaluate_script(&format!("window.receive?.({v})"));
+    }
 }
 
 struct App {
@@ -225,7 +281,7 @@ impl App {
         &mut self,
         v: Value,
         win: &Window,
-        view: &WebView,
+        view: &Surface,
         flow: &mut ControlFlow,
     ) -> Result<()> {
         let game = self.cfg.prefs.active;
@@ -320,6 +376,23 @@ impl App {
                     );
                 }
             }
+            "ping" => {
+                let all = v["all"] == true;
+                let id = if all { "pingList" } else { "pingOne" };
+                if !win.is_visible() || self.playing || !self.pending.insert(id.to_owned()) {
+                    return Ok(());
+                }
+                let (servers, proxy, selected) = (
+                    self.servers.clone(),
+                    self.proxy.clone(),
+                    self.cfg.prefs.profiles[&game].server,
+                );
+                thread::spawn(move || {
+                    let mut data = crate::ping::sample(&servers, game, selected, all);
+                    data["key"] = id.into();
+                    let _ = proxy.send_event(Message::Push(data));
+                });
+            }
             "localMods" => {
                 let (home, cfg, proxy) = (self.home.clone(), self.cfg.clone(), self.proxy.clone());
                 let request_id = v["requestId"].as_u64().unwrap_or(0);
@@ -402,7 +475,7 @@ impl App {
             #[cfg(feature = "qa")]
             "capture" if self.testing => {
                 let name = v["name"].as_str().context("Нет имени снимка")?;
-                capture(view, &self.home, name, self.proxy.clone())?;
+                capture(&view.view, &self.home, name, self.proxy.clone())?;
             }
             "selfTest" if self.testing => {
                 paths::save_json(&self.home.join("result.json"), &v["result"])?;
@@ -515,10 +588,24 @@ pub fn run() -> Result<()> {
     paths::ensure_dir(&webdata)?;
     let mut context = WebContext::new(Some(webdata));
     let ipc = proxy.clone();
+    let images = crate::art::pool(&home)?;
     let web = WebViewBuilder::new_with_web_context(&mut context)
         .with_https_scheme(true)
         .with_background_color((23, 26, 34, 255))
-        .with_custom_protocol("azfork".into(), |_, request| asset(request.uri().path()))
+        .with_asynchronous_custom_protocol("azfork".into(), move |_, request, responder| {
+            if request.uri().path() == "/art" {
+                let query = request.uri().query().unwrap_or_default();
+                if let Err(e) = images.try_send((query.to_owned(), responder)) {
+                    let (_, responder) = match e {
+                        std::sync::mpsc::TrySendError::Full(v)
+                        | std::sync::mpsc::TrySendError::Disconnected(v) => v,
+                    };
+                    responder.respond(Response::builder().status(503).body(Vec::new()).unwrap());
+                }
+            } else {
+                responder.respond(asset(request.uri().path()))
+            }
+        })
         .with_navigation_handler(|s| {
             matches!(
                 s.as_str(),
@@ -542,6 +629,11 @@ pub fn run() -> Result<()> {
         .with_url("azfork://localhost/")
         .build(&win)
         .context("Не удалось запустить Microsoft Edge WebView2")?;
+    let web = Surface {
+        view: web,
+        sleeping: Default::default(),
+        waiting: Default::default(),
+    };
     let tray = if testing {
         None
     } else {
@@ -588,6 +680,7 @@ pub fn run() -> Result<()> {
         let probe = net.clone();
         thread::spawn(move || probe.prepare_cdn());
     }
+    let mut initialized = false;
     let mut app = App {
         home,
         cfg,
@@ -624,6 +717,9 @@ pub fn run() -> Result<()> {
     events.run(move |event, _, flow| {
         let _keep_alive = (&lock, &context, &tray);
         let now = std::time::Instant::now();
+        if initialized && !testing {
+            web.awake(win.is_visible());
+        }
         if now >= next_release {
             if !app.testing && !app.closing && app.active.is_none() && !app.game_running() {
                 app.check_update(false);
@@ -676,6 +772,7 @@ pub fn run() -> Result<()> {
             }
             Event::UserEvent(Message::ExitTray) => app.exit(&win, flow),
             Event::UserEvent(Message::Request(txt)) => {
+                initialized = true;
                 let res = serde_json::from_str(&txt)
                     .map_err(anyhow::Error::from)
                     .and_then(|v| app.request(v, &win, &web, flow));
@@ -743,6 +840,9 @@ pub fn run() -> Result<()> {
                 }
             }
             Event::UserEvent(Message::Push(v)) => {
+                if v["event"] == "pings" {
+                    app.pending.remove(v["key"].as_str().unwrap_or_default());
+                }
                 if v["event"] == "data" {
                     let name = format!(
                         "{}/{}",

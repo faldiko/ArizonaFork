@@ -66,7 +66,51 @@ pub fn hash_file(path: &Path, job: &Job) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+// Adjust only at file boundaries: no active transfer is interrupted.
+struct Parallelism {
+    target: usize,
+    previous: u64,
+    cooldown: u8,
+}
+impl Parallelism {
+    fn new() -> Self {
+        Self {
+            target: 8,
+            previous: 0,
+            cooldown: 0,
+        }
+    }
+    fn cap(&self, mbps: u32) -> usize {
+        if mbps == 0 {
+            self.target
+        } else {
+            self.target.min((mbps.div_ceil(10) as usize).max(2))
+        }
+    }
+    fn retry(&mut self) {
+        if self.cooldown == 0 {
+            self.target = (self.target / 2).max(2);
+            self.cooldown = 4;
+            self.previous = 0;
+        }
+    }
+    fn sample(&mut self, rate: u64) {
+        if rate == 0 {
+            return;
+        }
+        if self.cooldown > 0 {
+            self.cooldown -= 1;
+        } else if rate < self.previous.saturating_mul(7) / 10 {
+            self.target = (self.target * 3 / 4).max(2);
+            self.cooldown = 2;
+        } else {
+            self.target = (self.target + 4).min(MAX_WORKERS as usize);
+        }
+        self.previous = rate;
+    }
+}
 struct Meter {
+    parallel: Parallelism,
     total: u64,
     done: u64,
     speed: u64,
@@ -78,6 +122,7 @@ impl Meter {
     fn new(total: u64) -> Self {
         Self {
             total,
+            parallel: Parallelism::new(),
             done: 0,
             speed: 0,
             recent: 0,
@@ -93,6 +138,7 @@ impl Meter {
         let d = self.tick.elapsed();
         if d >= Duration::from_millis(650) {
             self.speed = (self.recent as f64 / d.as_secs_f64()) as u64;
+            self.parallel.sample(self.speed);
             self.recent = 0;
             self.tick = Instant::now();
         }
@@ -266,6 +312,7 @@ impl Batch<'_> {
                 Err(e) => {
                     last = e;
                     let mut m = self.meter.lock().unwrap_or_else(|e| e.into_inner());
+                    m.parallel.retry();
                     m.done = m.done.saturating_sub(credited);
                 }
             }
@@ -355,6 +402,22 @@ pub fn stage(
                     if batch.stop.load(Ordering::Acquire) {
                         break;
                     }
+                    if cursor.load(Ordering::Relaxed) >= order.len()
+                        || batch.job.control.cancelled()
+                    {
+                        break;
+                    }
+                    if i < network_workers
+                        && i >= batch
+                            .meter
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .parallel
+                            .cap(batch.job.control.limit_mbps())
+                    {
+                        std::thread::sleep(Duration::from_millis(120));
+                        continue;
+                    }
                     let Some(&index) = order.get(cursor.fetch_add(1, Ordering::Relaxed)) else {
                         break;
                     };
@@ -383,6 +446,27 @@ mod tests {
     use super::*;
     use crate::config::Game;
     use std::net::TcpListener;
+
+    #[test]
+    fn adaptive_connections_back_off_and_recover() {
+        let mut p = Parallelism::new();
+        for _ in 0..10 {
+            p.sample(1000);
+        }
+        assert_eq!(p.cap(0), MAX_WORKERS as usize);
+        assert_eq!(p.cap(12), 2);
+        p.retry();
+        let lower = p.cap(0);
+        assert!(lower < MAX_WORKERS as usize);
+        p.retry();
+        assert_eq!(p.cap(0), lower);
+        for _ in 0..6 {
+            p.sample(1000)
+        }
+        assert!(p.cap(0) > lower);
+        p.sample(200);
+        assert!(p.cap(0) < MAX_WORKERS as usize);
+    }
 
     fn fixture(addr: String) -> Download {
         Download {

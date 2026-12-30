@@ -19,15 +19,15 @@ uuid = { version = "1", features = ["v4"] }
 tao = "0.38"
 wry = { version = "0.58", default-features = false, features = ["os-webview"] }
 rfd = { version = "0.17", default-features = false }
-windows-sys = { version = "0.61", features = ["Win32_Foundation","Win32_System_Threading","Win32_System_Diagnostics_ToolHelp","Win32_Security","Win32_Security_WinTrust","Win32_Security_Cryptography","Win32_Storage_FileSystem","Win32_UI_WindowsAndMessaging","Win32_UI_Shell","Win32_System_Registry"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation","Win32_NetworkManagement_IpHelper","Win32_Networking_WinSock","Win32_System_Threading","Win32_System_Diagnostics_ToolHelp","Win32_Security","Win32_Security_WinTrust","Win32_Security_Cryptography","Win32_Storage_FileSystem","Win32_UI_WindowsAndMessaging","Win32_UI_Shell","Win32_System_Registry"] }
 auto-launch = "0.6.1"
 
-webview2-com = { version = "0.39", optional = true }
-win-api = { package = "windows", version = "0.62", optional = true, features = ["Win32_UI_Shell","Win32_System_Com"] }
+webview2-com = "0.39"
+win-api = { package = "windows", version = "0.62", features = ["Win32_UI_Shell","Win32_System_Com"] }
 tray-icon = { version = "0.26.1", default-features = false }
 
 [features]
-qa = ["dep:webview2-com", "dep:win-api"]
+qa = []
 
 [dev-dependencies]
 tempfile = "3"

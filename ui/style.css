@@ -280,3 +280,8 @@ header{gap:1.15vw}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition-duration: .01ms !important; }
 }
+
+.latency{display:inline-flex;align-items:center;gap:.35em;font-variant-numeric:tabular-nums;white-space:nowrap;margin-left:.45em;font-weight:600}
+.latency:before{content:"";width:.85em;height:.8em;background:currentColor;clip-path:polygon(0 100%,0 66%,20% 66%,20% 100%,40% 100%,40% 33%,60% 33%,60% 100%,80% 100%,80% 0,100% 0,100% 100%)}
+.latency.good{color:#90e96b}.latency.fair{color:#ffc86b}.latency.slow{color:#ff938c}.latency.unknown{color:var(--gray)}
+@media(max-width:980px){#server .servertext small{gap:4px;font-size:.81em}}

@@ -19,6 +19,9 @@ impl Control {
     pub fn set_limit(&self, mbps: u32) {
         self.limit.store(mbps, Ordering::Relaxed);
     }
+    pub fn limit_mbps(&self) -> u32 {
+        self.limit.load(Ordering::Relaxed)
+    }
     pub fn limited(&self) -> bool {
         self.limit.load(Ordering::Relaxed) > 0
     }
